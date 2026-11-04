@@ -25,6 +25,8 @@
   PrimString
   PrimVector
   SailBase
+  Smt.SmtCtyp
+  Smt.SmtExp
   Semantics
   Tactics
   TypeAnnot

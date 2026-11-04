@@ -23,6 +23,8 @@ module N :
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
+  val size : Big_int_Z.big_int -> Big_int_Z.big_int
+
   val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
 
   val to_nat : Big_int_Z.big_int -> Big_int_Z.big_int

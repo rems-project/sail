@@ -25,6 +25,24 @@ val bv_add : Big_int_Z.big_int -> bv -> bv -> bv
 
 val bv_sub : Big_int_Z.big_int -> bv -> bv -> bv
 
+val bv_opp : Big_int_Z.big_int -> bv -> bv
+
+val bv_mul : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_divu : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_modu : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_quots : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_rems : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_shiftl : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_shiftr : Big_int_Z.big_int -> bv -> bv -> bv
+
+val bv_ashiftr : Big_int_Z.big_int -> bv -> bv -> bv
+
 val bv_or : Big_int_Z.big_int -> bv -> bv -> bv
 
 val bv_and : Big_int_Z.big_int -> bv -> bv -> bv

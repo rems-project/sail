@@ -77,6 +77,14 @@ module N =
 
   let eqb = Big_int_Z.eq_big_int
 
+  (** val size : Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+  let size n =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ -> Big_int_Z.zero_big_int)
+      (fun p -> (BinPos.Pos.size p))
+      n
+
   (** val testbit : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
 
   let testbit a n =

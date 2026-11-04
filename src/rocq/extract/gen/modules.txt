@@ -45,6 +45,8 @@ Qcanon
 Qreduction
 SailBase
 Semantics
+SmtCtyp
+SmtExp
 Specif
 String0
 TransferBitvectorInterval

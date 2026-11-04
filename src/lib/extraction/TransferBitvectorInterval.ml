@@ -38,13 +38,14 @@ module Ops =
     | u :: rest ->
       (match u with
        | Three.B1 ->
-         Z.add pow0
+         BinInt.Z.add pow0
            (unsigned_lo rest
-             (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-               pow0))
+             (BinInt.Z.mul (Big_int_Z.mult_int_big_int 2
+               Big_int_Z.unit_big_int) pow0))
        | _ ->
          unsigned_lo rest
-           (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) pow0))
+           (BinInt.Z.mul (Big_int_Z.mult_int_big_int 2
+             Big_int_Z.unit_big_int) pow0))
 
   (** val unsigned_hi :
       Three.ubit list -> Big_int_Z.big_int -> Big_int_Z.big_int **)
@@ -56,12 +57,13 @@ module Ops =
       (match u with
        | Three.B0 ->
          unsigned_hi rest
-           (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) pow0)
+           (BinInt.Z.mul (Big_int_Z.mult_int_big_int 2
+             Big_int_Z.unit_big_int) pow0)
        | _ ->
-         Z.add pow0
+         BinInt.Z.add pow0
            (unsigned_hi rest
-             (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-               pow0)))
+             (BinInt.Z.mul (Big_int_Z.mult_int_big_int 2
+               Big_int_Z.unit_big_int) pow0)))
 
   (** val bits_unsigned_interval : Three.ubit list -> I.t **)
 
@@ -88,13 +90,15 @@ module Ops =
       let lo = unsigned_lo lower Big_int_Z.unit_big_int in
       let hi = unsigned_hi lower Big_int_Z.unit_big_int in
       let half =
-        Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-          (Z.of_nat (length lower))
+        BinInt.Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+          (BinInt.Z.of_nat (length lower))
       in
       (match sign with
        | Three.B0 -> I.join (I.abst lo) (I.abst hi)
-       | Three.B1 -> I.join (I.abst (Z.sub lo half)) (I.abst (Z.sub hi half))
-       | Three.BU -> I.join (I.abst (Z.sub lo half)) (I.abst hi))
+       | Three.B1 ->
+         I.join (I.abst (BinInt.Z.sub lo half))
+           (I.abst (BinInt.Z.sub hi half))
+       | Three.BU -> I.join (I.abst (BinInt.Z.sub lo half)) (I.abst hi))
 
   (** val signed : B.t -> I.t **)
 
@@ -127,16 +131,16 @@ module Ops =
      | Some lo ->
        (match o0 with
         | Some hi ->
-          if Z.ltb hi Big_int_Z.zero_big_int
+          if BinInt.Z.ltb hi Big_int_Z.zero_big_int
           then None
-          else Some ((Z.to_nat lo), (Some (Z.to_nat hi)))
-        | None -> Some ((Z.to_nat lo), None))
+          else Some ((BinInt.Z.to_nat lo), (Some (BinInt.Z.to_nat hi)))
+        | None -> Some ((BinInt.Z.to_nat lo), None))
      | None ->
        (match o0 with
         | Some hi ->
-          if Z.ltb hi Big_int_Z.zero_big_int
+          if BinInt.Z.ltb hi Big_int_Z.zero_big_int
           then None
-          else Some (Big_int_Z.zero_big_int, (Some (Z.to_nat hi)))
+          else Some (Big_int_Z.zero_big_int, (Some (BinInt.Z.to_nat hi)))
         | None -> Some (Big_int_Z.zero_big_int, None)))
 
   (** val zeros : Big_int_Z.big_int -> I.t -> B.t **)
@@ -197,8 +201,8 @@ module Ops =
 
   let bits_clz_interval bits =
     let rev_bits = rev bits in
-    let lo = Z.of_nat (count_leading_B0 rev_bits) in
-    let hi = Z.of_nat (count_until_B1 rev_bits) in
+    let lo = BinInt.Z.of_nat (count_leading_B0 rev_bits) in
+    let hi = BinInt.Z.of_nat (count_until_B1 rev_bits) in
     I.join (I.abst lo) (I.abst hi)
 
   (** val count_leading_zeros : B.t -> I.t **)
@@ -212,8 +216,9 @@ module Ops =
   (** val bits_ctz_interval : Three.ubit list -> I.t **)
 
   let bits_ctz_interval bits =
-    let lo = Z.of_nat (count_leading_B0 bits) in
-    let hi = Z.of_nat (count_until_B1 bits) in I.join (I.abst lo) (I.abst hi)
+    let lo = BinInt.Z.of_nat (count_leading_B0 bits) in
+    let hi = BinInt.Z.of_nat (count_until_B1 bits) in
+    I.join (I.abst lo) (I.abst hi)
 
   (** val count_trailing_zeros : B.t -> I.t **)
 
@@ -311,5 +316,6 @@ module Ops =
   | B.Top -> nonneg_top
   | B.Bvs m ->
     map_fold (fun _ -> gmap_fold Nat.eq_dec nat_countable) (fun w _ acc ->
-      I.join (I.abst (Z.of_nat w)) acc) I.bot (let Coq_exist a = m in a)
+      I.join (I.abst (BinInt.Z.of_nat w)) acc) I.bot
+      (let Coq_exist a = m in a)
  end
