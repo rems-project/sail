@@ -23,12 +23,8 @@ _skip_tests = {
 }
 
 _xfails = {
-    "append_lbits_overflow.unsat.sail": "Known bug",
-    "conversions.unsat.sail": "Known bug",
-    "sign_extend_var.unsat.sail": "Known bug",
-    "unsigned_lbits_top_bit.unsat.sail": "Known bug",
-    "vector_subrange_var.unsat.sail": "Known bug",
-    "arith_shiftright_lbits.unsat.sail": "Known bug",
+    # Conversions between specializations of a polymorphic union are not supported
+    "option_conversion.unsat.sail": "Known bug",
 }
 
 

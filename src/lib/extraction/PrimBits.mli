@@ -148,6 +148,11 @@ val access_inc : bvn -> Big_int_Z.big_int -> bvn
 
 val update_bit_inc : bvn -> Big_int_Z.big_int -> bit -> bvn
 
+val update_inc : bvn -> Big_int_Z.big_int -> bvn -> bvn
+
+val update_subrange_inc :
+  bvn -> Big_int_Z.big_int -> Big_int_Z.big_int -> bvn -> bvn
+
 val add_bits_carry : bvn -> bvn -> (bit * bvn) option
 
 val replicate_bits_aux : Big_int_Z.big_int -> bvn -> bvn -> bvn

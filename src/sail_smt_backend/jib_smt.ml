@@ -630,7 +630,9 @@ module Make (Config : CONFIG) = struct
     let rec go acc = function
       | CDef_aux (CDef_register (id, ctyp, _), _) :: cdefs when not (NameMap.mem (Jib_ssa.ssa_name 0 id) inits) ->
           let* smt_typ = smt_ctyp ctyp in
-          go (Declare_const (Jib_ssa.ssa_name 0 id, smt_typ) :: acc) cdefs
+          let name = Jib_ssa.ssa_name 0 id in
+          let wf = match wf_smt_ctyp ctyp with Some p -> [Assert (p (Var name))] | None -> [] in
+          go (List.rev wf @ (Declare_const (name, smt_typ) :: acc)) cdefs
       | _ :: cdefs -> go acc cdefs
       | [] -> return (List.rev acc)
     in

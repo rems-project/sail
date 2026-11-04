@@ -25,6 +25,21 @@
   PrimString
   PrimVector
   SailBase
+  Smt.SmtCtyp
+  Smt.SmtExp
+  Smt.SmtEval
+  Smt.SmtGen
+  Smt.SmtSpec
+  Smt.SmtResize
+  Smt.SmtInt
+  Smt.SmtView
+  Smt.SmtBits
+  Smt.SmtExtend
+  Smt.SmtShift
+  Smt.SmtIndex
+  Smt.SmtConv
+  Smt.SmtOpt
+  Smt.SmtRegistry
   Semantics
   Tactics
   TypeAnnot
