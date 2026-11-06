@@ -43,8 +43,9 @@
 
 (** * Verified SMT generators for Sail primitives
 
-Each primitive [p] has a specification [p_prim] and a generator [gen_p],
-with a theorem [gen_p_correct : implements p_prim gen_p]. *)
+Each primitive [p] has a generator [gen_p], with a theorem
+[gen_p_correct : implements p_prim gen_p], where [p_prim] is the
+specification in [SmtSpec]. *)
 
 From Stdlib Require Import String.
 From Stdlib Require Import ZArith.
@@ -56,21 +57,11 @@ From Sail Require PrimBits.
 From Sail Require Import Smt.SmtExp.
 From Sail Require Import Smt.SmtCtyp.
 From Sail Require Import Smt.SmtGen.
+From Sail Require Import Smt.SmtSpec.
 
 Open Scope string_scope.
 
 (** ** [eq_bool] *)
-
-Definition eq_bool_prim : prim := {|
-  prim_name := "eq_bool";
-  prim_args := [ST_bool; ST_bool];
-  prim_ret := ST_bool;
-  prim_sem := λ vs,
-    match vs with
-    | [V_bool x; V_bool y] => Some (V_bool (PrimBits.eq_bool x y))
-    | _ => None
-    end
-|}.
 
 Definition gen_eq_bool : generator := λ cfg cts rt es,
   match cts, rt, es with
@@ -81,15 +72,20 @@ Definition gen_eq_bool : generator := λ cfg cts rt es,
 Theorem gen_eq_bool_correct : implements eq_bool_prim gen_eq_bool.
 Proof.
   eapply implements2; [reflexivity |].
-  intros cfg ct1 ct2 rt e1 e2 env v1 v2 v _ H1 H2 Hrt Ha1 Ha2 Hsem Hv.
+  intros cfg ct1 ct2 rt e1 e2 _ H1 H2 Hrt.
   (* The only [ctyp] lowering of [bool] is [CT_bool]. *)
   destruct ct1, ct2, rt; try contradiction.
-  destruct Ha1 as (s1 & He1 & [_ Hr1]), Ha2 as (s2 & He2 & [_ Hr2]).
-  destruct v1, v2; simpl in Hsem; try discriminate.
-  injection Hsem as <-.
-  destruct s1, s2; simpl in Hr1, Hr2; try contradiction; subst.
-  do 2 eexists. split; [reflexivity |].
-  apply result_ok_no_checks; [| done].
-  intros _. eexists. simpl. rewrite He1, He2. split; [reflexivity |].
-  split; [split; done | reflexivity].
+  do 2 eexists. split; [reflexivity |]. split.
+  - (* Totality *)
+    intros env ([] & He1 & Hs1) ([] & He2 & Hs2); try discriminate.
+    split; [| constructor]. eexists. simpl. rewrite He1, He2. by split.
+  - (* Correctness *)
+    intros env v1 v2 v Ha1 Ha2 Hsem Hv.
+    destruct Ha1 as (s1 & He1 & [_ Hr1]), Ha2 as (s2 & He2 & [_ Hr2]).
+    destruct v1, v2; simpl in Hsem; try discriminate.
+    injection Hsem as <-.
+    destruct s1, s2; simpl in Hr1, Hr2; try contradiction; subst.
+    apply result_ok_no_checks; [| done].
+    intros _. eexists. simpl. rewrite He1, He2. split; [reflexivity |].
+    split; [split; done | reflexivity].
 Qed.

@@ -183,32 +183,55 @@ Definition generator : Type := config → list ctyp → ctyp → list exp → ge
 Definition config_wf (cfg : config) : Prop :=
   (1 ≤ cfg.(cfg_lint_width))%N ∧ (1 ≤ cfg.(cfg_lbits_width))%N.
 
-(** [implements p g] says [g] is a correct and complete SMT
-implementation of [p]. For any Jib lowering of the argument and return
-types (any [ctyp]s that are [subtyp]s of the Sail types), and any
-argument expressions that represent values on which [p] is defined:
+(** [has_sort env e srt]: [e] evaluates to a value of sort [srt]. *)
+Definition has_sort (env : env) (e : exp) (srt : sort) : Prop :=
+  ∃ s, eval env e = Some s ∧ sort_of s = srt.
 
-- the generator succeeds, and
-- the result is correct in the sense of [result_ok]: well-sorted
-  checks, sound, and the checks fire exactly when the result does not
-  fit in [rt].
+(** The generated expression has the sort of [rt], and every check is a
+well-sorted boolean. *)
+Definition result_wf (cfg : config) (env : env) (rt : ctyp) (e : exp) (cs : list exp) : Prop :=
+  has_sort env e (ctyp_sort cfg rt) ∧ Forall (λ c, has_sort env c SBool) cs.
+
+Lemma arg_ok_has_sort cfg env ct e v :
+  arg_ok cfg env ct e v → has_sort env e (ctyp_sort cfg ct).
+Proof. intros (s & He & Hr). exists s. split; [done |]. by eapply repr_sort. Qed.
+
+(** [implements p g] says [g] is a total and correct SMT implementation
+of [p]. For any Jib lowering of the argument and return types (any
+[ctyp]s that are [subtyp]s of the Sail types), and any argument
+expressions:
+
+- (totality) the generator succeeds, and for any arguments of the
+  right SMT sort its result and checks are well-sorted. This holds even
+  for arguments that violate the constraints of the Sail type, or a
+  result that does not have its static type. The SMT backend can hoist
+  a call out of a conditional, e.g. turning [if a then b() else c()]
+  into [let x = b(); let y = c(); if a then x else y], so a call is
+  generated even when the constraints on its arguments only held
+  because of [a].
+
+- (correctness) when the arguments represent values on which [p] is
+  defined, the result is correct in the sense of [result_ok]: sound,
+  with checks that fire exactly when the result does not fit in [rt].
 
 The only assumption about the Sail type checker is [valid rt v]: the
 result has a type compatible with its static return type. For
 [CT_lint] and [CT_lbits] this is trivially true, so overflow is fully
-covered by [result_ok].
-
-A generator may only fail when there are no such inputs, i.e. the
-combination of types is impossible for well-typed Sail. *)
+covered by [result_ok]. *)
 Definition implements (p : prim) (g : generator) : Prop :=
-  ∀ cfg cts rt es env vs v,
+  ∀ cfg cts rt es,
     config_wf cfg →
     Forall2 subtyp cts p.(prim_args) →
     subtyp rt p.(prim_ret) →
-    Forall3 (arg_ok cfg env) cts es vs →
-    p.(prim_sem) vs = Some v →
-    valid rt v →
-    ∃ e cs, g cfg cts rt es = Ok (e, cs) ∧ result_ok cfg env rt e cs v.
+    length es = length cts →
+    ∃ e cs, g cfg cts rt es = Ok (e, cs) ∧
+      (∀ env, Forall2 (λ ct e, has_sort env e (ctyp_sort cfg ct)) cts es →
+              result_wf cfg env rt e cs) ∧
+      (∀ env vs v,
+         Forall3 (arg_ok cfg env) cts es vs →
+         p.(prim_sem) vs = Some v →
+         valid rt v →
+         result_ok cfg env rt e cs v).
 
 (** Intro rules for [implements] at fixed arities, so proofs about
 individual primitives don't need to destructure the argument lists. *)
@@ -228,49 +251,78 @@ Section intro.
 
   Lemma implements1 t1 :
     p.(prim_args) = [t1] →
-    (∀ cfg ct1 rt e1 env v1 v,
+    (∀ cfg ct1 rt e1,
        config_wf cfg →
        subtyp ct1 t1 → subtyp rt p.(prim_ret) →
-       arg_ok cfg env ct1 e1 v1 →
-       p.(prim_sem) [v1] = Some v →
-       valid rt v →
-       ∃ e cs, g cfg [ct1] rt [e1] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+       ∃ e cs, g cfg [ct1] rt [e1] = Ok (e, cs) ∧
+         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
+         (∀ env v1 v,
+            arg_ok cfg env ct1 e1 v1 →
+            p.(prim_sem) [v1] = Some v →
+            valid rt v →
+            result_ok cfg env rt e cs v)) →
     implements p g.
   Proof.
-    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
-    intros ????. inv_lists. eauto.
+    intros Hargs H cfg cts rt es Hcfg Hcts Hrt Hlen. rewrite Hargs in Hcts.
+    destruct cts as [| ct1 [| ? ?]]; inv_lists.
+    destruct es as [| e1 [|]]; simpl in Hlen; try discriminate.
+    destruct (H cfg ct1 rt e1) as (e & cs & Hg & Hwf & Hok); [done.. |].
+    exists e, cs. split; [done |]. split.
+    - intros env Hs. inv_lists. eauto.
+    - intros env vs v Ha. inv_lists. eauto.
   Qed.
 
   Lemma implements2 t1 t2 :
     p.(prim_args) = [t1; t2] →
-    (∀ cfg ct1 ct2 rt e1 e2 env v1 v2 v,
+    (∀ cfg ct1 ct2 rt e1 e2,
        config_wf cfg →
        subtyp ct1 t1 → subtyp ct2 t2 → subtyp rt p.(prim_ret) →
-       arg_ok cfg env ct1 e1 v1 →
-       arg_ok cfg env ct2 e2 v2 →
-       p.(prim_sem) [v1; v2] = Some v →
-       valid rt v →
-       ∃ e cs, g cfg [ct1; ct2] rt [e1; e2] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+       ∃ e cs, g cfg [ct1; ct2] rt [e1; e2] = Ok (e, cs) ∧
+         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) →
+                 has_sort env e2 (ctyp_sort cfg ct2) →
+                 result_wf cfg env rt e cs) ∧
+         (∀ env v1 v2 v,
+            arg_ok cfg env ct1 e1 v1 →
+            arg_ok cfg env ct2 e2 v2 →
+            p.(prim_sem) [v1; v2] = Some v →
+            valid rt v →
+            result_ok cfg env rt e cs v)) →
     implements p g.
   Proof.
-    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
-    intros ????. inv_lists. eauto.
+    intros Hargs H cfg cts rt es Hcfg Hcts Hrt Hlen. rewrite Hargs in Hcts.
+    destruct cts as [| ct1 [| ct2 [| ? ?]]]; inv_lists.
+    destruct es as [| e1 [| e2 [|]]]; simpl in Hlen; try discriminate.
+    destruct (H cfg ct1 ct2 rt e1 e2) as (e & cs & Hg & Hwf & Hok); [done.. |].
+    exists e, cs. split; [done |]. split.
+    - intros env Hs. inv_lists. eauto.
+    - intros env vs v Ha. inv_lists. eauto.
   Qed.
 
   Lemma implements3 t1 t2 t3 :
     p.(prim_args) = [t1; t2; t3] →
-    (∀ cfg ct1 ct2 ct3 rt e1 e2 e3 env v1 v2 v3 v,
+    (∀ cfg ct1 ct2 ct3 rt e1 e2 e3,
        config_wf cfg →
        subtyp ct1 t1 → subtyp ct2 t2 → subtyp ct3 t3 → subtyp rt p.(prim_ret) →
-       arg_ok cfg env ct1 e1 v1 →
-       arg_ok cfg env ct2 e2 v2 →
-       arg_ok cfg env ct3 e3 v3 →
-       p.(prim_sem) [v1; v2; v3] = Some v →
-       valid rt v →
-       ∃ e cs, g cfg [ct1; ct2; ct3] rt [e1; e2; e3] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+       ∃ e cs, g cfg [ct1; ct2; ct3] rt [e1; e2; e3] = Ok (e, cs) ∧
+         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) →
+                 has_sort env e2 (ctyp_sort cfg ct2) →
+                 has_sort env e3 (ctyp_sort cfg ct3) →
+                 result_wf cfg env rt e cs) ∧
+         (∀ env v1 v2 v3 v,
+            arg_ok cfg env ct1 e1 v1 →
+            arg_ok cfg env ct2 e2 v2 →
+            arg_ok cfg env ct3 e3 v3 →
+            p.(prim_sem) [v1; v2; v3] = Some v →
+            valid rt v →
+            result_ok cfg env rt e cs v)) →
     implements p g.
   Proof.
-    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
-    intros ????. inv_lists. eauto.
+    intros Hargs H cfg cts rt es Hcfg Hcts Hrt Hlen. rewrite Hargs in Hcts.
+    destruct cts as [| ct1 [| ct2 [| ct3 [| ? ?]]]]; inv_lists.
+    destruct es as [| e1 [| e2 [| e3 [|]]]]; simpl in Hlen; try discriminate.
+    destruct (H cfg ct1 ct2 ct3 rt e1 e2 e3) as (e & cs & Hg & Hwf & Hok); [done.. |].
+    exists e, cs. split; [done |]. split.
+    - intros env Hs. inv_lists. eauto.
+    - intros env vs v Ha. inv_lists. eauto.
   Qed.
 End intro.

@@ -29,6 +29,7 @@
   Smt.SmtExp
   Smt.SmtEval
   Smt.SmtGen
+  Smt.SmtSpec
   Smt.SmtResize
   Smt.SmtPrims
   Semantics

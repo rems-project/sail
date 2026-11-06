@@ -160,7 +160,9 @@ Section resize.
 
   Definition resize_bits (from to : ctyp) (e : exp) : gen exp :=
     match from, to with
-    | CT_fbits _, CT_fbits _ => ret e
+    (* Widths that differ are impossible for a valid value, but we still
+       need a result of the right sort. *)
+    | CT_fbits m, CT_fbits n => if N.eqb m n then ret e else ret (lit n 0)
     | CT_fbits m, _ =>
         match var_width cfg to with
         | Some w => resize_fbits_var to m w e
@@ -639,8 +641,8 @@ Proof.
   destruct (fbits_arg cfg env _ e v Ha) as (x & He & ->).
   destruct to; try discriminate; unfold resize_bits; simpl.
   1, 2: by eapply resize_fbits_var_correct.
-  simpl in Hv. do 2 eexists. split; [reflexivity |].
-  apply result_ok_no_checks; [| done]. intros _. subst.
+  simpl in Hv. subst. rewrite N.eqb_refl. do 2 eexists. split; [reflexivity |].
+  apply result_ok_no_checks; [| done]. intros _.
   by eapply fbits_result.
 Qed.
 
@@ -680,4 +682,197 @@ Proof.
     unfold resize, resize_bits, resize_int, resize_int_const, resize_int_var,
       resize_fbits_var, resize_var_fbits, resize_var_var, overflow_if, ret, fail, bind in H; simpl in H;
     repeat (case_match; simpl in H; try discriminate); congruence.
+Qed.
+
+(** ** Totality
+
+[resize] succeeds for any two lowerings of the same Sail type, and its
+result and checks are well-sorted whenever its input is, whatever the
+value of the input. *)
+
+Lemma has_sort_bv env e n : has_sort env e (SBitVec n) → ∃ x : bv n, eval env e = Some (Bv n x).
+Proof. intros ([| n' x |] & He & Hs); simpl in Hs; try discriminate. injection Hs as ->. eauto. Qed.
+
+Lemma has_sort_sbv env e n : has_sort env e (SSbv n) → ∃ l (x : bv n), eval env e = Some (Sbv n l x).
+Proof. intros ([| | n' l x] & He & Hs); simpl in Hs; try discriminate. injection Hs as ->. eauto. Qed.
+
+Lemma has_sort_Bv env e n m (x : bv m) : eval env e = Some (Bv m x) → m = n → has_sort env e (SBitVec n).
+Proof. intros He <-. by eexists. Qed.
+
+Lemma has_sort_Sbv env e n m l (x : bv m) : eval env e = Some (Sbv m l x) → m = n → has_sort env e (SSbv n).
+Proof. intros He <-. by eexists. Qed.
+
+Lemma has_sort_Bool env e b : eval env e = Some (Bool b) → has_sort env e SBool.
+Proof. intros He. by eexists. Qed.
+
+Lemma int_width_sort cfg ct n : int_width cfg ct = Some n → ctyp_sort cfg ct = SBitVec n.
+Proof. destruct ct; simpl; intros [=]; by subst. Qed.
+
+Lemma var_width_sort cfg ct w : var_width cfg ct = Some w → ctyp_sort cfg ct = SSbv w.
+Proof. destruct ct; simpl; intros [=]; by subst. Qed.
+
+Lemma Forall_check_one env c : has_sort env c SBool → Forall (λ c, has_sort env c SBool) [c].
+Proof. intros. by constructor. Qed.
+
+Lemma resize_int_const_wf env to n c e' cs :
+  resize_int_const to n c = Ok (e', cs) →
+  has_sort env e' (SBitVec n) ∧ Forall (λ c, has_sort env c SBool) cs.
+Proof.
+  unfold resize_int_const, overflow_if.
+  destruct (in_signed_range_b n c), (may_overflow to); simpl; intros [= <- <-];
+    (split; [by eapply has_sort_Bv; [apply eval_lit_Z |] |]); repeat constructor; by eexists.
+Qed.
+
+Lemma resize_int_var_wf env to m n e (x : bv m) e' cs :
+  eval env e = Some (Bv m x) →
+  resize_int_var to m n e = Ok (e', cs) →
+  has_sort env e' (SBitVec n) ∧ Forall (λ c, has_sort env c SBool) cs.
+Proof.
+  intros He. unfold resize_int_var.
+  destruct (N.eqb_spec m n) as [<- | Hmn]; simpl.
+  { intros [= <- <-]. split; [by eapply has_sort_Bv | constructor]. }
+  destruct (N.ltb_spec m n) as [Hlt | Hge]; simpl.
+  { intros [= <- <-]. split; [| constructor].
+    destruct (eval_sign_extend env e n (n - m) m x He) as (y & Hy & _); [lia |].
+    by eapply has_sort_Bv. }
+  destruct (N.eqb_spec n 0) as [-> | Hn0]; simpl.
+  { intros [= <- <-]. split; [by eapply has_sort_Bv; [apply eval_lit_Z |] | constructor]. }
+  pose proof (eval_extract env e (n - 1) 0 m x He ltac:(lia)) as Ht.
+  assert (Hc : has_sort env (Not (Eq e (SignExtend m (m - n) (Extract (n - 1) 0 m e)))) SBool).
+  { destruct (eval_sign_extend env _ m (m - n) _ _ Ht) as (z & Hz & _); [lia |].
+    eapply has_sort_Bool, eval_not, eval_eq_bv; [exact He | exact Hz]. }
+  unfold overflow_if. destruct (may_overflow to); simpl; intros [= <- <-];
+    (split; [eapply has_sort_Bv; [exact Ht | lia] |]); repeat constructor; done.
+Qed.
+
+Lemma resize_fbits_var_wf env to m w e (x : bv m) e' cs :
+  eval env e = Some (Bv m x) →
+  resize_fbits_var to m w e = Ok (e', cs) →
+  has_sort env e' (SSbv w) ∧ Forall (λ c, has_sort env c SBool) cs.
+Proof.
+  intros He. unfold resize_fbits_var, overflow_if.
+  destruct (N.leb_spec m w) as [Hle | Hgt]; simpl.
+  - intros [= <- <-]. split; [| constructor].
+    destruct (eval_zero_extend env e w (w - m) m x He) as (y & Hy & _); [lia |].
+    destruct (eval_sbv_mk env _ _ w _ _ y Hy (eval_lit_Z env (required_width w) (Z.of_N m)) eq_refl)
+      as (l & Hl & _).
+    by eapply has_sort_Sbv.
+  - assert (Hr : has_sort env (Sbv_mk (lit (required_width w) 0) (lit w 0)) (SSbv w)).
+    { destruct (eval_sbv_mk env _ _ w _ _ _ (eval_lit_Z env w 0) (eval_lit_Z env (required_width w) 0) eq_refl)
+        as (l & Hl & _).
+      by eapply has_sort_Sbv. }
+    destruct (may_overflow to); simpl; intros [= <- <-]; (split; [done |]); repeat constructor.
+    by eexists.
+Qed.
+
+Lemma resize_var_fbits_wf env w n e l (c : bv w) e' cs :
+  eval env e = Some (Sbv w l c) →
+  resize_var_fbits w n e = Ok (e', cs) →
+  has_sort env e' (SBitVec n) ∧ Forall (λ c, has_sort env c SBool) cs.
+Proof.
+  intros He. unfold resize_var_fbits.
+  pose proof (eval_sbv_contents env e w l c He) as Hct.
+  destruct (N.eqb_spec n 0) as [-> | Hn0]; simpl.
+  { intros [= <- <-]. split; [by eapply has_sort_Bv; [apply eval_lit_Z |] | constructor]. }
+  destruct (N.leb_spec n w) as [Hle | Hgt]; simpl; intros [= <- <-]; (split; [| constructor]).
+  - eapply has_sort_Bv; [exact (eval_extract env _ (n - 1) 0 w c Hct ltac:(lia)) | lia].
+  - destruct (eval_zero_extend env _ n (n - w) w c Hct) as (y & Hy & _); [lia |].
+    by eapply has_sort_Bv.
+Qed.
+
+Lemma resize_var_var_wf env to w1 w2 e l (c : bv w1) e' cs :
+  eval env e = Some (Sbv w1 l c) →
+  resize_var_var to w1 w2 e = Ok (e', cs) →
+  has_sort env e' (SSbv w2) ∧ Forall (λ c, has_sort env c SBool) cs.
+Proof.
+  intros He. unfold resize_var_var.
+  pose proof (eval_sbv_len env e w1 l c He) as Hlen.
+  pose proof (eval_sbv_contents env e w1 l c He) as Hct.
+  destruct (N.eqb_spec w1 w2) as [<- | Hne]; simpl.
+  { intros [= <- <-]. split; [by eapply has_sort_Sbv | constructor]. }
+  destruct (N.ltb_spec w1 w2) as [Hlt | Hge]; simpl.
+  { intros [= <- <-]. split; [| constructor].
+    pose proof (required_width_mono w1 w2 ltac:(lia)) as Hrw.
+    destruct (eval_zero_extend env _ (required_width w2) (required_width w2 - required_width w1) _ l Hlen)
+      as (l' & Hl' & _); [lia |].
+    destruct (eval_zero_extend env _ w2 (w2 - w1) w1 c Hct) as (c' & Hc' & _); [lia |].
+    destruct (eval_sbv_mk env _ _ w2 _ _ c' Hc' Hl' eq_refl) as (l'' & Hl'' & _).
+    by eapply has_sort_Sbv. }
+  pose proof (required_width_mono w2 w1 Hge) as Hrw.
+  pose proof (eval_extract env _ (required_width w2 - 1) 0 (required_width w1) l Hlen
+                ltac:(unfold required_width in *; lia)) as Hl'.
+  assert (Hr : has_sort env (Sbv_mk (Extract (required_width w2 - 1) 0 (required_width w1) (Sbv_len e))
+                                    (if N.eqb w2 0 then lit 0 0 else Extract (w2 - 1) 0 w1 (Sbv_contents e)))
+                        (SSbv w2)).
+  { destruct (N.eqb_spec w2 0) as [-> | Hw0].
+    - destruct (eval_sbv_mk env _ _ 0 _ _ _ (eval_lit_Z env 0 0) Hl'
+                  ltac:(unfold required_width; simpl; lia)) as (l'' & Hl'' & _).
+      by eapply has_sort_Sbv.
+    - pose proof (eval_extract env _ (w2 - 1) 0 w1 c Hct ltac:(lia)) as Hc'.
+      destruct (eval_sbv_mk env _ _ _ _ _ _ Hc' Hl'
+                  ltac:(replace (w2 - 1 - 0 + 1)%N with w2 by lia; unfold required_width; lia))
+        as (l'' & Hl'' & _).
+      eapply has_sort_Sbv; [exact Hl'' | lia]. }
+  unfold overflow_if. destruct (may_overflow to); simpl; intros [= <- <-]; (split; [done |]);
+    repeat constructor.
+  eapply has_sort_Bool, eval_cmp; [apply eval_lit_Z | exact Hlen].
+Qed.
+
+Lemma resize_Ok cfg from to t e :
+  subtyp from t → subtyp to t → ∃ e' cs, resize cfg from to e = Ok (e', cs).
+Proof.
+  intros Hf Ht.
+  destruct t; destruct from; simpl in Hf; try contradiction; destruct to; simpl in Ht; try contradiction;
+    unfold resize, resize_bits, resize_int, resize_int_const, resize_int_var,
+      resize_fbits_var, resize_var_fbits, resize_var_var, overflow_if; simpl;
+    repeat case_match; simpl; eauto.
+Qed.
+
+Lemma resize_wf cfg env from to t e e' cs :
+  subtyp from t → subtyp to t →
+  resize cfg from to e = Ok (e', cs) →
+  has_sort env e (ctyp_sort cfg from) →
+  result_wf cfg env to e' cs.
+Proof.
+  intros Hf Ht.
+  destruct t; destruct from; simpl in Hf; try contradiction; destruct to; simpl in Ht; try contradiction;
+    unfold resize, resize_bits, resize_int; simpl; intros Hg Hs.
+  (* Booleans *)
+  all: try (injection Hg as <- <-; split; [done | constructor]).
+  (* Integers *)
+  all: try (apply has_sort_bv in Hs as (x & Hx);
+            first [ by eapply resize_int_var_wf
+                  | by eapply resize_int_const_wf
+                  | injection Hg as <- <-; split; [by eapply has_sort_Bv; [apply eval_lit_Z |] | constructor] ]).
+  (* Fixed-width bitvectors into variable-width *)
+  all: try (apply has_sort_bv in Hs as (x & Hx); by eapply resize_fbits_var_wf).
+  (* From variable-width bitvectors *)
+  all: try (apply has_sort_sbv in Hs as (l & x & Hx);
+            first [ by eapply resize_var_var_wf | by eapply resize_var_fbits_wf ]).
+  (* Fixed to fixed *)
+  all: destruct (N.eqb_spec n n0) as [<- | Hne]; injection Hg as <- <-; (split; [| constructor]); [done |].
+  all: by eapply has_sort_Bv; [apply eval_lit_Z |].
+Qed.
+
+Theorem resize_total cfg from to t e :
+  subtyp from t → subtyp to t →
+  ∃ e' cs, resize cfg from to e = Ok (e', cs) ∧
+    ∀ env, has_sort env e (ctyp_sort cfg from) → result_wf cfg env to e' cs.
+Proof.
+  intros Hf Ht. destruct (resize_Ok cfg from to t e Hf Ht) as (e' & cs & Hg).
+  exists e', cs. split; [done |]. intros env. by eapply resize_wf.
+Qed.
+
+(** [resize_correct] for a given output of [resize]. *)
+Corollary resize_ok cfg env from to t e e' cs v :
+  config_wf cfg →
+  subtyp from t → subtyp to t →
+  resize cfg from to e = Ok (e', cs) →
+  arg_ok cfg env from e v →
+  valid to v →
+  result_ok cfg env to e' cs v.
+Proof.
+  intros Hcfg Hf Ht Hr Ha Hv.
+  destruct (resize_correct cfg env from to t e v Hcfg Hf Ht Ha Hv) as (e'' & cs' & Hr' & Hok).
+  rewrite Hr in Hr'. by injection Hr' as -> ->.
 Qed.

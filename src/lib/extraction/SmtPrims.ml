@@ -1,30 +1,7 @@
 [@@@warning "-a"]
-open Ast
-open PrimBits
 open SmtCtyp
 open SmtExp
 open SmtGen
-
-(** val eq_bool_prim : prim **)
-
-let eq_bool_prim =
-  { prim_name = "eq_bool"; prim_args = (ST_bool :: (ST_bool :: []));
-    prim_ret = ST_bool; prim_sem = (fun vs ->
-    match vs with
-    | [] -> None
-    | v :: l ->
-      (match v with
-       | V_bool x ->
-         (match l with
-          | [] -> None
-          | v0 :: l0 ->
-            (match v0 with
-             | V_bool y ->
-               (match l0 with
-                | [] -> Some (V_bool (eq_bool x y))
-                | _ :: _ -> None)
-             | _ -> None))
-       | _ -> None)) }
 
 (** val gen_eq_bool : generator **)
 
