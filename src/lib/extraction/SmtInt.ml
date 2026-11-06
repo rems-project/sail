@@ -1,6 +1,7 @@
 [@@@warning "-a"]
 open BinInt
 open BinNat
+open PrimInt
 open SmtCtyp
 open SmtExp
 open SmtGen
@@ -19,9 +20,9 @@ let cast_int m n e =
                    Big_int_Z.zero_big_int, m, e)
 
 (** val gen_int2 :
-    (Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int) -> (exp ->
-    exp -> exp) -> (Big_int_Z.big_int -> Big_int_Z.big_int ->
-    Big_int_Z.big_int) -> bool -> generator **)
+    (Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int) ->
+    (Big_int_Z.big_int -> exp -> exp -> exp) -> (Big_int_Z.big_int ->
+    Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator **)
 
 let gen_int2 f op wfn ring cfg cts rt es =
   match cts with
@@ -56,39 +57,40 @@ let gen_int2 f op wfn ring cfg cts rt es =
                                 | CT_fint n ->
                                   if ring
                                   then ret
-                                         (op (cast_int m1 n e1)
+                                         (op n (cast_int m1 n e1)
                                            (cast_int m2 n e2))
                                   else let w = wfn m1 m2 in
                                        resize cfg (CT_fint w) rt
-                                         (op (cast_int m1 w e1)
+                                         (op w (cast_int m1 w e1)
                                            (cast_int m2 w e2))
                                 | _ ->
                                   let w = wfn m1 m2 in
                                   resize cfg (CT_fint w) rt
-                                    (op (cast_int m1 w e1) (cast_int m2 w e2))))
+                                    (op w (cast_int m1 w e1)
+                                      (cast_int m2 w e2))))
                           | _ ->
                             (match rt with
                              | CT_fint n ->
                                if ring
                                then ret
-                                      (op (cast_int m1 n e1)
+                                      (op n (cast_int m1 n e1)
                                         (cast_int m2 n e2))
                                else let w = wfn m1 m2 in
                                     resize cfg (CT_fint w) rt
-                                      (op (cast_int m1 w e1)
+                                      (op w (cast_int m1 w e1)
                                         (cast_int m2 w e2))
                              | _ ->
                                let w = wfn m1 m2 in
                                resize cfg (CT_fint w) rt
-                                 (op (cast_int m1 w e1) (cast_int m2 w e2))))
+                                 (op w (cast_int m1 w e1) (cast_int m2 w e2))))
                        | None -> fail "gen_int2")
                     | None -> fail "gen_int2")
                  | _ :: _ -> fail "gen_int2")))
         | _ :: _ -> fail "gen_int2"))
 
 (** val gen_int1 :
-    (Big_int_Z.big_int -> Big_int_Z.big_int) -> (exp -> exp) ->
-    (Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator **)
+    (Big_int_Z.big_int -> Big_int_Z.big_int) -> (Big_int_Z.big_int -> exp ->
+    exp) -> (Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator **)
 
 let gen_int1 f op wfn ring cfg cts rt es =
   match cts with
@@ -111,12 +113,12 @@ let gen_int1 f op wfn ring cfg cts rt es =
                    (match rt with
                     | CT_fint n ->
                       if ring
-                      then ret (op (cast_int m n e1))
+                      then ret (op n (cast_int m n e1))
                       else let w = wfn m in
-                           resize cfg (CT_fint w) rt (op (cast_int m w e1))
+                           resize cfg (CT_fint w) rt (op w (cast_int m w e1))
                     | _ ->
                       let w = wfn m in
-                      resize cfg (CT_fint w) rt (op (cast_int m w e1))))
+                      resize cfg (CT_fint w) rt (op w (cast_int m w e1))))
               | None -> fail "gen_int1")
            | _ :: _ -> fail "gen_int1"))
      | _ :: _ -> fail "gen_int1")
@@ -164,19 +166,19 @@ let gen_int_cmp f op cfg cts _ es =
 (** val gen_add_int : generator **)
 
 let gen_add_int =
-  gen_int2 Z.add (fun x x0 -> Binop (Bvadd, x, x0)) (fun m1 m2 ->
+  gen_int2 Z.add (fun _ x x0 -> Binop (Bvadd, x, x0)) (fun m1 m2 ->
     N.add (N.max m1 m2) Big_int_Z.unit_big_int) true
 
 (** val gen_sub_int : generator **)
 
 let gen_sub_int =
-  gen_int2 Z.sub (fun x x0 -> Binop (Bvsub, x, x0)) (fun m1 m2 ->
+  gen_int2 Z.sub (fun _ x x0 -> Binop (Bvsub, x, x0)) (fun m1 m2 ->
     N.add (N.max m1 m2) Big_int_Z.unit_big_int) true
 
 (** val gen_neg_int : generator **)
 
 let gen_neg_int =
-  gen_int1 Z.opp (fun x -> Unop (Bvneg, x)) (fun m ->
+  gen_int1 Z.opp (fun _ x -> Unop (Bvneg, x)) (fun m ->
     N.add m Big_int_Z.unit_big_int) true
 
 (** val gen_eq_int : generator **)
@@ -203,3 +205,50 @@ let gen_gt =
 
 let gen_gteq =
   gen_int_cmp Z.geb (fun e1 e2 -> Cmp (Bvsle, e2, e1))
+
+(** val abs_op : Big_int_Z.big_int -> exp -> exp **)
+
+let abs_op w e =
+  Ite ((Cmp (Bvslt, e, (lit w Big_int_Z.zero_big_int))), (Unop (Bvneg, e)), e)
+
+(** val max_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let max_op _ e1 e2 =
+  Ite ((Cmp (Bvslt, e1, e2)), e2, e1)
+
+(** val min_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let min_op _ e1 e2 =
+  Ite ((Cmp (Bvslt, e1, e2)), e1, e2)
+
+(** val sub_nat_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let sub_nat_op w e1 e2 =
+  Ite ((Cmp (Bvslt, e2, e1)), (Binop (Bvsub, e1, e2)),
+    (lit w Big_int_Z.zero_big_int))
+
+(** val gen_mult_int : generator **)
+
+let gen_mult_int =
+  gen_int2 Z.mul (fun _ x x0 -> Binop (Bvmul, x, x0)) N.add true
+
+(** val gen_abs_int : generator **)
+
+let gen_abs_int =
+  gen_int1 Z.abs abs_op (fun m -> N.add m Big_int_Z.unit_big_int) false
+
+(** val gen_max_int : generator **)
+
+let gen_max_int =
+  gen_int2 max_int max_op N.max false
+
+(** val gen_min_int : generator **)
+
+let gen_min_int =
+  gen_int2 min_int min_op N.max false
+
+(** val gen_sub_nat : generator **)
+
+let gen_sub_nat =
+  gen_int2 sub_nat sub_nat_op (fun m1 m2 ->
+    N.add (N.max m1 m2) Big_int_Z.unit_big_int) false

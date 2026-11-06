@@ -180,4 +180,17 @@ Section eval.
     destruct (as_bv_width (required_width n) m l) as (l' & -> & Hl'); [done |].
     by eexists.
   Qed.
+  Lemma eval_ite_bv c t f b n (x y : bv n) :
+    eval ρ c = Some (Bool b) →
+    eval ρ t = Some (Bv n x) →
+    eval ρ f = Some (Bv n y) →
+    eval ρ (Ite c t f) = Some (Bv n (if b then x else y)).
+  Proof.
+    intros Hc Ht Hf. simpl. rewrite Hc, Ht, Hf. simpl.
+    rewrite decide_True by done. by destruct b.
+  Qed.
+
+  Lemma eval_unop op e n (x : bv n) :
+    eval ρ e = Some (Bv n x) → eval ρ (Unop op e) = Some (Bv n (eval_unop op x)).
+  Proof. simpl. by intros ->. Qed.
 End eval.

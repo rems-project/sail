@@ -1,6 +1,7 @@
 [@@@warning "-a"]
 open BinInt
 open BinNat
+open PrimInt
 open SmtCtyp
 open SmtExp
 open SmtGen
@@ -9,13 +10,13 @@ open SmtResize
 val cast_int : Big_int_Z.big_int -> Big_int_Z.big_int -> exp -> exp
 
 val gen_int2 :
-  (Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int) -> (exp ->
-  exp -> exp) -> (Big_int_Z.big_int -> Big_int_Z.big_int ->
-  Big_int_Z.big_int) -> bool -> generator
+  (Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int) ->
+  (Big_int_Z.big_int -> exp -> exp -> exp) -> (Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator
 
 val gen_int1 :
-  (Big_int_Z.big_int -> Big_int_Z.big_int) -> (exp -> exp) ->
-  (Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator
+  (Big_int_Z.big_int -> Big_int_Z.big_int) -> (Big_int_Z.big_int -> exp ->
+  exp) -> (Big_int_Z.big_int -> Big_int_Z.big_int) -> bool -> generator
 
 val gen_int_cmp :
   (Big_int_Z.big_int -> Big_int_Z.big_int -> bool) -> (exp -> exp -> exp) ->
@@ -36,3 +37,21 @@ val gen_lteq : generator
 val gen_gt : generator
 
 val gen_gteq : generator
+
+val abs_op : Big_int_Z.big_int -> exp -> exp
+
+val max_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val min_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val sub_nat_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val gen_mult_int : generator
+
+val gen_abs_int : generator
+
+val gen_max_int : generator
+
+val gen_min_int : generator
+
+val gen_sub_nat : generator

@@ -1733,11 +1733,17 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "gteq" -> binary_primop_simple builtin_gteq
     | "add_int" -> binary_primop (verified2 Extraction.SmtInt.gen_add_int builtin_add_int)
     | "sub_int" -> binary_primop (verified2 Extraction.SmtInt.gen_sub_int builtin_sub_int)
-    | "mult_int" -> binary_primop builtin_mult_int
+    | "mult_int" -> binary_primop (verified2 Extraction.SmtInt.gen_mult_int builtin_mult_int)
     | "neg_int" -> unary_primop (verified1 Extraction.SmtInt.gen_neg_int builtin_neg_int)
-    | "abs_int" -> unary_primop builtin_abs_int
-    | "max_int" -> binary_primop builtin_max_int
-    | "min_int" -> binary_primop builtin_min_int
+    | "abs_int" -> unary_primop (verified1 Extraction.SmtInt.gen_abs_int builtin_abs_int)
+    | "sub_nat" ->
+        binary_primop
+          (verified2 Extraction.SmtInt.gen_sub_nat (fun v1 v2 ret_ctyp ->
+               builtin_type_error "sub_nat" [v1; v2] (Some ret_ctyp)
+           )
+          )
+    | "max_int" -> binary_primop (verified2 Extraction.SmtInt.gen_max_int builtin_max_int)
+    | "min_int" -> binary_primop (verified2 Extraction.SmtInt.gen_min_int builtin_min_int)
     | "tdiv_int" -> binary_primop builtin_tdiv_int
     | "tmod_int" -> binary_primop builtin_tmod_int
     | "ediv_int" -> binary_primop builtin_ediv_int

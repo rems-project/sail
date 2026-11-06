@@ -185,11 +185,11 @@ Proof. destruct ct; simpl; try done; eauto. Qed.
 (** ** Binary operations *)
 
 (** [op] implements [f] at every width [w], modulo [2^w]. *)
-Definition op2_spec (f : Z → Z → Z) (op : exp → exp → exp) : Prop :=
+Definition op2_spec (f : Z → Z → Z) (op : N → exp → exp → exp) : Prop :=
   ∀ env w e1 e2 (x y : bv w),
     eval env e1 = Some (Bv w x) →
     eval env e2 = Some (Bv w y) →
-    ∃ z : bv w, eval env (op e1 e2) = Some (Bv w z) ∧
+    ∃ z : bv w, eval env (op w e1 e2) = Some (Bv w z) ∧
                 bv_signed z = bv_swrap w (f (bv_signed x) (bv_signed y)).
 
 (** [f] is a ring operation: it is well defined modulo [2^n]. *)
@@ -203,7 +203,7 @@ Definition width2_spec (f : Z → Z → Z) (wfn : N → N → N) : Prop :=
     (in_signed_range m1 a → in_signed_range m2 b → in_signed_range (wfn m1 m2) (f a b)).
 
 Section int2.
-  Context (f : Z → Z → Z) (op : exp → exp → exp) (wfn : N → N → N) (ring : bool).
+  Context (f : Z → Z → Z) (op : N → exp → exp → exp) (wfn : N → N → N) (ring : bool).
 
   Definition gen_int2 : generator := λ cfg cts rt es,
     match cts, es with
@@ -214,13 +214,13 @@ Section int2.
             | CT_constant c1, CT_constant c2, _ =>
                 let r := f c1 c2 in resize cfg (CT_constant r) rt (lit (signed_width r) r)
             | _, _, CT_fint n =>
-                if ring then ret (op (cast_int m1 n e1) (cast_int m2 n e2))
+                if ring then ret (op n (cast_int m1 n e1) (cast_int m2 n e2))
                 else
                   let w := wfn m1 m2 in
-                  resize cfg (CT_fint w) rt (op (cast_int m1 w e1) (cast_int m2 w e2))
+                  resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2))
             | _, _, _ =>
                 let w := wfn m1 m2 in
-                resize cfg (CT_fint w) rt (op (cast_int m1 w e1) (cast_int m2 w e2))
+                resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2))
             end
         | _, _ => fail "gen_int2"
         end
@@ -234,7 +234,7 @@ Section int2.
     config_wf cfg →
     int_width cfg ct1 = Some m1 → int_width cfg ct2 = Some m2 → subtyp rt ST_int →
     let w := wfn m1 m2 in
-    ∃ e cs, resize cfg (CT_fint w) rt (op (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
+    ∃ e cs, resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
       (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
               result_wf cfg env rt e cs) ∧
       (∀ env i1 i2,
@@ -243,7 +243,7 @@ Section int2.
          result_ok cfg env rt e cs (V_int (f i1 i2))).
   Proof.
     intros Hcfg Hm1 Hm2 Hrt w.
-    destruct (resize_total cfg (CT_fint w) rt ST_int (op (cast_int m1 w e1) (cast_int m2 w e2)) I Hrt)
+    destruct (resize_total cfg (CT_fint w) rt ST_int (op w (cast_int m1 w e1) (cast_int m2 w e2)) I Hrt)
       as (e & cs & Hg & Hwf).
     exists e, cs. split; [done |]. split.
     - intros env Hs1 Hs2. apply Hwf.
@@ -309,7 +309,7 @@ Section int2.
     (* The working-width path, as a generator result *)
     assert (Hwide' :
       let w := wfn m1 m2 in
-      ∃ e cs, resize cfg (CT_fint w) rt (op (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
+      ∃ e cs, resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
                 result_wf cfg env rt e cs) ∧
         (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
@@ -319,7 +319,7 @@ Section int2.
       destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->). by apply Hok. }
     (* The ring path *)
     assert (Hringp : ∀ n, rt = CT_fint n → ring = true →
-      ∃ e cs, ret (op (cast_int m1 n e1) (cast_int m2 n e2)) = Ok (e, cs) ∧
+      ∃ e cs, ret (op n (cast_int m1 n e1) (cast_int m2 n e2)) = Ok (e, cs) ∧
         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
                 result_wf cfg env rt e cs) ∧
         (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
@@ -351,10 +351,10 @@ End int2.
 
 (** ** Unary operations *)
 
-Definition op1_spec (f : Z → Z) (op : exp → exp) : Prop :=
+Definition op1_spec (f : Z → Z) (op : N → exp → exp) : Prop :=
   ∀ env w e (x : bv w),
     eval env e = Some (Bv w x) →
-    ∃ z : bv w, eval env (op e) = Some (Bv w z) ∧ bv_signed z = bv_swrap w (f (bv_signed x)).
+    ∃ z : bv w, eval env (op w e) = Some (Bv w z) ∧ bv_signed z = bv_swrap w (f (bv_signed x)).
 
 Definition ring1 (f : Z → Z) : Prop :=
   ∀ n a, bv_swrap n (f (bv_swrap n a)) = bv_swrap n (f a).
@@ -363,7 +363,7 @@ Definition width1_spec (f : Z → Z) (wfn : N → N) : Prop :=
   ∀ m a, (m ≤ wfn m)%N ∧ (in_signed_range m a → in_signed_range (wfn m) (f a)).
 
 Section int1.
-  Context (f : Z → Z) (op : exp → exp) (wfn : N → N) (ring : bool).
+  Context (f : Z → Z) (op : N → exp → exp) (wfn : N → N) (ring : bool).
 
   Definition gen_int1 : generator := λ cfg cts rt es,
     match cts, es with
@@ -374,10 +374,10 @@ Section int1.
             | CT_constant c, _ =>
                 let r := f c in resize cfg (CT_constant r) rt (lit (signed_width r) r)
             | _, CT_fint n =>
-                if ring then ret (op (cast_int m n e1))
-                else let w := wfn m in resize cfg (CT_fint w) rt (op (cast_int m w e1))
+                if ring then ret (op n (cast_int m n e1))
+                else let w := wfn m in resize cfg (CT_fint w) rt (op w (cast_int m w e1))
             | _, _ =>
-                let w := wfn m in resize cfg (CT_fint w) rt (op (cast_int m w e1))
+                let w := wfn m in resize cfg (CT_fint w) rt (op w (cast_int m w e1))
             end
         | None => fail "gen_int1"
         end
@@ -403,12 +403,12 @@ Section int1.
     (* The working-width path *)
     assert (Hwide :
       let w := wfn m in
-      ∃ e cs, resize cfg (CT_fint w) rt (op (cast_int m w e1)) = Ok (e, cs) ∧
+      ∃ e cs, resize cfg (CT_fint w) rt (op w (cast_int m w e1)) = Ok (e, cs) ∧
         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
         (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
            result_ok cfg env rt e cs v)).
     { intros w.
-      destruct (resize_total cfg (CT_fint w) rt ST_int (op (cast_int m w e1)) I Hrt) as (e & cs & Hg & Hwf).
+      destruct (resize_total cfg (CT_fint w) rt ST_int (op w (cast_int m w e1)) I Hrt) as (e & cs & Hg & Hwf).
       exists e, cs. split; [done |]. split.
       - intros env Hs. apply Hwf.
         destruct (int_has_sort cfg env ct1 m e1 Hm Hs) as (x & Hx).
@@ -426,7 +426,7 @@ Section int1.
         rewrite Hsz. apply bv_swrap_small. by apply Hfr. }
     (* The ring path *)
     assert (Hringp : ∀ n, rt = CT_fint n → ring = true →
-      ∃ e cs, ret (op (cast_int m n e1)) = Ok (e, cs) ∧
+      ∃ e cs, ret (op n (cast_int m n e1)) = Ok (e, cs) ∧
         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
         (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
            result_ok cfg env rt e cs v)).
@@ -601,30 +601,26 @@ Proof. intros n a b. apply bv_swrap_congr. by rewrite <- bv_wrap_sub_idemp, !bv_
 Lemma ring_neg : ring1 Z.opp.
 Proof. intros n a. apply bv_swrap_congr. by rewrite <- bv_wrap_opp_idemp, !bv_wrap_swrap, bv_wrap_opp_idemp. Qed.
 
-Lemma eval_unop env op e n (x : bv n) :
-  eval env e = Some (Bv n x) → eval env (Unop op e) = Some (Bv n (eval_unop op x)).
-Proof. simpl. by intros ->. Qed.
-
 (** The signed value of a bitvector with unsigned value [bv_wrap w z]. *)
 Lemma bv_signed_of_wrap w (z : bv w) a :
   bv_unsigned z = bv_wrap w a → bv_signed z = bv_swrap w a.
 Proof. intros H. unfold bv_signed. rewrite H. apply bv_swrap_wrap. Qed.
 
-Lemma op_add : op2_spec Z.add (Binop Bvadd).
+Lemma op_add : op2_spec Z.add (λ _, Binop Bvadd).
 Proof.
   intros env w e1 e2 x y H1 H2. eexists. split; [exact (eval_binop env Bvadd e1 e2 w x y H1 H2) |].
   simpl. apply bv_signed_of_wrap. rewrite bv_add_unsigned.
   by rewrite <- (bv_wrap_add_idemp w (bv_signed x) (bv_signed y)), !bv_wrap_signed.
 Qed.
 
-Lemma op_sub : op2_spec Z.sub (Binop Bvsub).
+Lemma op_sub : op2_spec Z.sub (λ _, Binop Bvsub).
 Proof.
   intros env w e1 e2 x y H1 H2. eexists. split; [exact (eval_binop env Bvsub e1 e2 w x y H1 H2) |].
   simpl. apply bv_signed_of_wrap. rewrite bv_sub_unsigned.
   by rewrite <- (bv_wrap_sub_idemp w (bv_signed x) (bv_signed y)), !bv_wrap_signed.
 Qed.
 
-Lemma op_neg : op1_spec Z.opp (Unop Bvneg).
+Lemma op_neg : op1_spec Z.opp (λ _, Unop Bvneg).
 Proof.
   intros env w e x H. eexists. split; [exact (eval_unop env Bvneg e w x H) |].
   simpl. apply bv_signed_of_wrap. rewrite bv_opp_unsigned.
@@ -659,9 +655,9 @@ Qed.
 
 (** ** The integer primitives *)
 
-Definition gen_add_int := gen_int2 Z.add (Binop Bvadd) (λ m1 m2, N.max m1 m2 + 1)%N true.
-Definition gen_sub_int := gen_int2 Z.sub (Binop Bvsub) (λ m1 m2, N.max m1 m2 + 1)%N true.
-Definition gen_neg_int := gen_int1 Z.opp (Unop Bvneg) (λ m, m + 1)%N true.
+Definition gen_add_int := gen_int2 Z.add (λ _, Binop Bvadd) (λ m1 m2, N.max m1 m2 + 1)%N true.
+Definition gen_sub_int := gen_int2 Z.sub (λ _, Binop Bvsub) (λ m1 m2, N.max m1 m2 + 1)%N true.
+Definition gen_neg_int := gen_int1 Z.opp (λ _, Unop Bvneg) (λ m, m + 1)%N true.
 Definition gen_eq_int := gen_int_cmp Z.eqb Eq.
 Definition gen_lt := gen_int_cmp Z.ltb (Cmp Bvslt).
 Definition gen_lteq := gen_int_cmp Z.leb (Cmp Bvsle).
@@ -700,3 +696,151 @@ Proof. apply gen_int_cmp_correct; [exact cmp_gt | done | done | sem_tac]. Qed.
 
 Theorem gen_gteq_correct : implements gteq_prim gen_gteq.
 Proof. apply gen_int_cmp_correct; [exact cmp_gteq | done | done | sem_tac]. Qed.
+
+(** ** Multiplication, absolute value, maximum and minimum, natural subtraction *)
+
+Lemma bv_half_modulus_pow n : n ≠ 0%N → bv_half_modulus n = 2 ^ (Z.of_N n - 1).
+Proof.
+  intros Hn. unfold bv_half_modulus, bv_modulus.
+  replace (Z.of_N n) with (Z.of_N n - 1 + 1) at 1 by lia.
+  rewrite Z.pow_add_r, Z.pow_1_r, Z.div_mul; lia.
+Qed.
+
+Lemma width_mul_spec : width2_spec Z.mul (λ m1 m2, m1 + m2)%N.
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |].
+  intros (Hm1 & Ha)%in_signed_range_bound (Hm2 & Hb)%in_signed_range_bound.
+  unfold in_signed_range. rewrite !bv_half_modulus_pow in * by lia.
+  assert (2 ^ (Z.of_N (m1 + m2) - 1) = 2 * (2 ^ (Z.of_N m1 - 1) * 2 ^ (Z.of_N m2 - 1))) as ->.
+  { rewrite <- Z.pow_add_r by lia. rewrite <- (Z.pow_1_r 2) at 2. rewrite <- Z.pow_add_r by lia.
+    f_equal. lia. }
+  set (h1 := 2 ^ (Z.of_N m1 - 1)) in *. set (h2 := 2 ^ (Z.of_N m2 - 1)) in *.
+  assert (0 < h1) by (apply Z.pow_pos_nonneg; lia).
+  assert (0 < h2) by (apply Z.pow_pos_nonneg; lia).
+  nia.
+Qed.
+
+Lemma ring_mul : ring2 Z.mul.
+Proof. intros n a b. apply bv_swrap_congr. by rewrite <- bv_wrap_mul_idemp, !bv_wrap_swrap, bv_wrap_mul_idemp. Qed.
+
+Lemma op_mul : op2_spec Z.mul (λ _, Binop Bvmul).
+Proof.
+  intros env w e1 e2 x y H1 H2. eexists. split; [exact (eval_binop env Bvmul e1 e2 w x y H1 H2) |].
+  simpl. apply bv_signed_of_wrap. rewrite bv_mul_unsigned.
+  by rewrite <- (bv_wrap_mul_idemp w (bv_signed x) (bv_signed y)), !bv_wrap_signed.
+Qed.
+
+Lemma signed_zero w : bv_signed (Z_to_bv w 0) = 0.
+Proof. by rewrite Z_to_bv_signed, bv_swrap_0. Qed.
+
+Definition abs_op (w : N) (e : exp) : exp := Ite (Cmp Bvslt e (lit w 0)) (Unop Bvneg e) e.
+
+Lemma op_abs : op1_spec Z.abs abs_op.
+Proof.
+  intros env w e x H.
+  pose proof (eval_cmp env Bvslt e (lit w 0) w x _ H (eval_lit_Z env w 0)) as Hc.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ w _ _ Hc (eval_unop env Bvneg e w x H) H) |].
+  simpl. rewrite signed_zero.
+  destruct (Z.ltb_spec (bv_signed x) 0) as [Hlt | Hge].
+  - apply bv_signed_of_wrap. rewrite bv_opp_unsigned, Z.abs_neq by lia.
+    by rewrite <- (bv_wrap_opp_idemp w (bv_signed x)), bv_wrap_signed.
+  - rewrite Z.abs_eq by lia. by rewrite bv_swrap_bv_signed.
+Qed.
+
+Lemma width_abs_spec : width1_spec Z.abs (λ m, m + 1)%N.
+Proof.
+  intros m a. split; [lia |].
+  intros (Hm & Ha)%in_signed_range_bound.
+  unfold in_signed_range. rewrite bv_half_modulus_succ.
+  pose proof (bv_half_modulus_twice m Hm). lia.
+Qed.
+
+Definition max_op (w : N) (e1 e2 : exp) : exp := Ite (Cmp Bvslt e1 e2) e2 e1.
+Definition min_op (w : N) (e1 e2 : exp) : exp := Ite (Cmp Bvslt e1 e2) e1 e2.
+
+Lemma op_max : op2_spec PrimInt.max_int max_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_cmp env Bvslt e1 e2 w x y H1 H2) as Hc.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ w _ _ Hc H2 H1) |].
+  unfold PrimInt.max_int. simpl.
+  destruct (Z.ltb_spec (bv_signed x) (bv_signed y)).
+  - rewrite Z.max_r by lia. by rewrite bv_swrap_bv_signed.
+  - rewrite Z.max_l by lia. by rewrite bv_swrap_bv_signed.
+Qed.
+
+Lemma op_min : op2_spec PrimInt.min_int min_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_cmp env Bvslt e1 e2 w x y H1 H2) as Hc.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ w _ _ Hc H1 H2) |].
+  unfold PrimInt.min_int. simpl.
+  destruct (Z.ltb_spec (bv_signed x) (bv_signed y)).
+  - rewrite Z.min_l by lia. by rewrite bv_swrap_bv_signed.
+  - rewrite Z.min_r by lia. by rewrite bv_swrap_bv_signed.
+Qed.
+
+Lemma width_max_spec : width2_spec PrimInt.max_int (λ m1 m2, N.max m1 m2).
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  unfold PrimInt.max_int. destruct (Z.max_spec a b) as [[_ ->] | [_ ->]];
+    eapply in_signed_range_mono; [| exact Hb | | exact Ha]; lia.
+Qed.
+
+Lemma width_min_spec : width2_spec PrimInt.min_int (λ m1 m2, N.max m1 m2).
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  unfold PrimInt.min_int. destruct (Z.min_spec a b) as [[_ ->] | [_ ->]];
+    eapply in_signed_range_mono; [| exact Ha | | exact Hb]; lia.
+Qed.
+
+(** [sub_nat x y = max 0 (x - y)], computed as [if y < x then x - y else 0]. *)
+Definition sub_nat_op (w : N) (e1 e2 : exp) : exp :=
+  Ite (Cmp Bvslt e2 e1) (Binop Bvsub e1 e2) (lit w 0).
+
+Lemma op_sub_nat : op2_spec PrimInt.sub_nat sub_nat_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_cmp env Bvslt e2 e1 w y x H2 H1) as Hc.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ w _ _ Hc (eval_binop env Bvsub e1 e2 w x y H1 H2) (eval_lit_Z env w 0)) |].
+  unfold PrimInt.sub_nat. simpl.
+  destruct (Z.ltb_spec (bv_signed y) (bv_signed x)).
+  - rewrite Z.max_r by lia. apply bv_signed_of_wrap. rewrite bv_sub_unsigned.
+    by rewrite <- (bv_wrap_sub_idemp w (bv_signed x) (bv_signed y)), !bv_wrap_signed.
+  - rewrite Z.max_l by lia. by rewrite signed_zero, bv_swrap_0.
+Qed.
+
+Lemma width_sub_nat_spec : width2_spec PrimInt.sub_nat (λ m1 m2, N.max m1 m2 + 1)%N.
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  unfold PrimInt.sub_nat. destruct (Z.max_spec 0 (a - b)) as [[_ ->] | [_ ->]].
+  - by apply width_sub_spec.
+  - unfold in_signed_range. rewrite bv_half_modulus_succ.
+    pose proof (bv_modulus_le_mono 0 (N.max m1 m2) ltac:(lia)). rewrite bv_modulus_0 in *. lia.
+Qed.
+
+Definition gen_mult_int := gen_int2 Z.mul (λ _, Binop Bvmul) (λ m1 m2, m1 + m2)%N true.
+Definition gen_abs_int := gen_int1 Z.abs abs_op (λ m, m + 1)%N false.
+Definition gen_max_int := gen_int2 PrimInt.max_int max_op (λ m1 m2, N.max m1 m2) false.
+Definition gen_min_int := gen_int2 PrimInt.min_int min_op (λ m1 m2, N.max m1 m2) false.
+Definition gen_sub_nat := gen_int2 PrimInt.sub_nat sub_nat_op (λ m1 m2, N.max m1 m2 + 1)%N false.
+
+(** Specifications with a precondition: the result is [f a b] whenever defined. *)
+Ltac sem_pre_tac := intros ? ? ? H; simpl in H; unfold when in H; case_match; [by injection H as <- | discriminate].
+
+Theorem gen_mult_int_correct : implements mult_int_prim gen_mult_int.
+Proof.
+  apply gen_int2_correct; [exact op_mul | exact width_mul_spec | intros _; exact ring_mul | done | done | sem_tac].
+Qed.
+
+Theorem gen_abs_int_correct : implements abs_int_prim gen_abs_int.
+Proof. apply gen_int1_correct; [exact op_abs | exact width_abs_spec | done | done | done | sem1_tac]. Qed.
+
+Theorem gen_max_int_correct : implements max_int_prim gen_max_int.
+Proof. apply gen_int2_correct; [exact op_max | exact width_max_spec | done | done | done | sem_tac]. Qed.
+
+Theorem gen_min_int_correct : implements min_int_prim gen_min_int.
+Proof. apply gen_int2_correct; [exact op_min | exact width_min_spec | done | done | done | sem_tac]. Qed.
+
+Theorem gen_sub_nat_correct : implements sub_nat_prim gen_sub_nat.
+Proof. apply gen_int2_correct; [exact op_sub_nat | exact width_sub_nat_spec | done | done | done | sem_pre_tac]. Qed.
