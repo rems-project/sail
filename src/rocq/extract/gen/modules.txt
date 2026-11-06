@@ -47,6 +47,8 @@ SailBase
 Semantics
 SmtCtyp
 SmtExp
+SmtGen
+SmtPrims
 Specif
 String0
 TransferBitvectorInterval

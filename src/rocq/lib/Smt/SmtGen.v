@@ -1,0 +1,276 @@
+(* ************************************************************************ *)
+(*  Sail and the Sail architecture models here, comprising all files and    *)
+(*  directories except the ASL-derived Sail code in the aarch64 directory,  *)
+(*  are subject to the BSD two-clause licence below.                        *)
+(*                                                                          *)
+(*  The ASL derived parts of the ARMv8.3 specification in                   *)
+(*  aarch64/no_vector and aarch64/full are copyright ARM Ltd.               *)
+(*                                                                          *)
+(*  Copyright (c) 2013-2026                                                 *)
+(*    Kathyrn Gray                                                          *)
+(*    Shaked Flur                                                           *)
+(*    Stephen Kell                                                          *)
+(*    Gabriel Kerneis                                                       *)
+(*    Robert Norton-Wright                                                  *)
+(*    Christopher Pulte                                                     *)
+(*    Peter Sewell                                                          *)
+(*    Alasdair Armstrong                                                    *)
+(*    Brian Campbell                                                        *)
+(*    Thomas Bauereiss                                                      *)
+(*    Anthony Fox                                                           *)
+(*    Jon French                                                            *)
+(*    Dominic Mulligan                                                      *)
+(*    Stephen Kell                                                          *)
+(*    Mark Wassell                                                          *)
+(*    Alastair Reid (Arm Ltd)                                               *)
+(*                                                                          *)
+(*  All rights reserved.                                                    *)
+(*                                                                          *)
+(*  This work was partially supported by EPSRC grant EP/K008528/1 REMS:     *)
+(*  Rigorous Engineering for Mainstream Systems, an ARM iCASE award, EPSRC  *)
+(*  IAA KTF funding, and donations from Arm. This project has received      *)
+(*  funding from the European Research Council (ERC) under the European     *)
+(*  Union's Horizon 2020 research and innovation programme (grant agreement *)
+(*  No 789108, ELVER).                                                      *)
+(*                                                                          *)
+(*  This software was developed by SRI International and the University of  *)
+(*  Cambridge Computer Laboratory (Department of Computer Science and       *)
+(*  Technology) under DARPA/AFRL contracts FA8650-18-C-7809 ("CIFV")        *)
+(*  and FA8750-10-C-0237 ("CTSRD").                                         *)
+(*                                                                          *)
+(*  SPDX-License-Identifier: BSD-2-Clause                                   *)
+(* ************************************************************************ *)
+
+(** * The SMT generation monad
+
+Generators produce an SMT expression, together with a list of
+overflow checks. Each check is a boolean SMT expression that is true
+when an overflow has occurred. Generators can also fail, when they do
+not support a combination of types; this corresponds to
+[builtin_type_error] in [smt_gen.ml]. *)
+
+From Stdlib Require Import String.
+From Stdlib Require Import ZArith.
+From stdpp Require Import base.
+From stdpp Require Import list.
+
+From Sail Require Import Ast.
+From Sail Require Import Smt.SmtExp.
+From Sail Require Import Smt.SmtCtyp.
+
+Inductive result (A : Type) :=
+  | Ok (a : A)
+  | Error (msg : string).
+
+Arguments Ok {_} _.
+Arguments Error {_} _.
+
+Definition gen (A : Type) : Type := result (A * list exp).
+
+Definition ret {A} (x : A) : gen A := Ok (x, []).
+
+Definition fail {A} (msg : string) : gen A := Error msg.
+
+Definition check (c : exp) : gen unit := Ok (tt, [c]).
+
+Definition bind {A B} (m : gen A) (f : A → gen B) : gen B :=
+  match m with
+  | Ok (x, cs1) =>
+      match f x with
+      | Ok (y, cs2) => Ok (y, cs1 ++ cs2)
+      | Error msg => Error msg
+      end
+  | Error msg => Error msg
+  end.
+
+Declare Scope gen_scope.
+Delimit Scope gen_scope with gen.
+
+Notation "'let*' x ':=' m 'in' k" := (bind m (fun x => k))
+  (at level 200, x name, m at level 100, k at level 200) : gen_scope.
+
+Notation "m ;; k" := (bind m (fun _ => k))
+  (at level 100, right associativity) : gen_scope.
+
+Open Scope gen_scope.
+
+Lemma bind_Ok {A B} (m : gen A) (f : A → gen B) y cs :
+  bind m f = Ok (y, cs) →
+  ∃ x cs1 cs2, m = Ok (x, cs1) ∧ f x = Ok (y, cs2) ∧ cs = cs1 ++ cs2.
+Proof.
+  unfold bind.
+  destruct m as [[x cs1] |]; [| discriminate].
+  destruct (f x) as [[y' cs2] |] eqn:E; [| discriminate].
+  intros H. injection H as <- <-. eauto 10.
+Qed.
+
+Lemma ret_Ok {A} (x y : A) cs : ret x = Ok (y, cs) → x = y ∧ cs = [].
+Proof. unfold ret. intros H. by injection H as <- <-. Qed.
+
+Lemma check_Ok c u cs : check c = Ok (u, cs) → cs = [c].
+Proof. unfold check. intros H. by injection H as _ <-. Qed.
+
+(** ** Correctness of generated code *)
+
+Section correctness.
+  Context (cfg : config) (env : env).
+
+  (** Every check is a well-sorted boolean. *)
+  Definition checks_wf (cs : list exp) : Prop :=
+    Forall (λ c, ∃ b, eval env c = Some (Bool b)) cs.
+
+  (** No check signals an overflow. *)
+  Definition checks_pass (cs : list exp) : Prop :=
+    Forall (λ c, eval env c = Some (Bool false)) cs.
+
+  (** The generated expression [e], with checks [cs], correctly
+  implements a primitive with result [v] at return type [rt]:
+
+  - the checks are well-sorted,
+
+  - (soundness) if no check fires then [e] represents [v], and
+
+  - (exactness) if [v] is representable then no check fires.
+
+  Since every check is a boolean, a check fires exactly when [v] is not
+  representable at [rt]. *)
+  Definition result_ok (rt : ctyp) (e : exp) (cs : list exp) (v : value) : Prop :=
+    checks_wf cs ∧
+    (checks_pass cs → ∃ s, eval env e = Some s ∧ repr cfg rt s v) ∧
+    (fits cfg rt v → checks_pass cs).
+
+  (** An argument expression [e] represents [v] at type [ct]. *)
+  Definition arg_ok (ct : ctyp) (e : exp) (v : value) : Prop :=
+    ∃ s, eval env e = Some s ∧ repr cfg ct s v.
+
+  Lemma checks_wf_app cs1 cs2 : checks_wf cs1 → checks_wf cs2 → checks_wf (cs1 ++ cs2).
+  Proof. apply Forall_app_2. Qed.
+
+  Lemma checks_pass_app cs1 cs2 : checks_pass (cs1 ++ cs2) ↔ checks_pass cs1 ∧ checks_pass cs2.
+  Proof. apply Forall_app. Qed.
+
+  Lemma result_ok_no_checks rt e v :
+    (valid rt v → ∃ s, eval env e = Some s ∧ repr cfg rt s v) →
+    valid rt v →
+    result_ok rt e [] v.
+  Proof.
+    intros H Hv. split; [constructor |]. split; [| constructor].
+    intros _. by apply H.
+  Qed.
+End correctness.
+
+(** ** Uniform correctness statement for primitives
+
+Every primitive is described by its Sail signature, as a list of
+[styp]s, and its semantics on values, which is the corresponding
+[PrimInt]/[PrimBits] function lifted to [value]s. The semantics
+returns [None] when the arguments violate the constraints of the
+primitive's Sail type (e.g. an out of range index), so typing
+preconditions live in the specification rather than in each
+theorem. *)
+
+Record prim := {
+  prim_name : string;
+  prim_args : list styp;
+  prim_ret : styp;
+  prim_sem : list value → option value
+}.
+
+(** All generators have the same shape, whatever the arity. *)
+Definition generator : Type := config → list ctyp → ctyp → list exp → gen exp.
+
+(** Requirements on the configuration, shared by all primitives. *)
+Definition config_wf (cfg : config) : Prop :=
+  (1 ≤ cfg.(cfg_lint_width))%N ∧ (1 ≤ cfg.(cfg_lbits_width))%N.
+
+(** [implements p g] says [g] is a correct and complete SMT
+implementation of [p]. For any Jib lowering of the argument and return
+types (any [ctyp]s that are [subtyp]s of the Sail types), and any
+argument expressions that represent values on which [p] is defined:
+
+- the generator succeeds, and
+- the result is correct in the sense of [result_ok]: well-sorted
+  checks, sound, and the checks fire exactly when the result does not
+  fit in [rt].
+
+The only assumption about the Sail type checker is [valid rt v]: the
+result has a type compatible with its static return type. For
+[CT_lint] and [CT_lbits] this is trivially true, so overflow is fully
+covered by [result_ok].
+
+A generator may only fail when there are no such inputs, i.e. the
+combination of types is impossible for well-typed Sail. *)
+Definition implements (p : prim) (g : generator) : Prop :=
+  ∀ cfg cts rt es env vs v,
+    config_wf cfg →
+    Forall2 subtyp cts p.(prim_args) →
+    subtyp rt p.(prim_ret) →
+    Forall3 (arg_ok cfg env) cts es vs →
+    p.(prim_sem) vs = Some v →
+    valid rt v →
+    ∃ e cs, g cfg cts rt es = Ok (e, cs) ∧ result_ok cfg env rt e cs v.
+
+(** Intro rules for [implements] at fixed arities, so proofs about
+individual primitives don't need to destructure the argument lists. *)
+
+Ltac inv_lists :=
+  repeat match goal with
+  | H : Forall2 _ (_ :: _) _ |- _ => inversion H; subst; clear H
+  | H : Forall2 _ _ (_ :: _) |- _ => inversion H; subst; clear H
+  | H : Forall2 _ [] _ |- _ => inversion H; subst; clear H
+  | H : Forall2 _ _ [] |- _ => inversion H; subst; clear H
+  | H : Forall3 _ (_ :: _) _ _ |- _ => inversion H; subst; clear H
+  | H : Forall3 _ [] _ _ |- _ => inversion H; subst; clear H
+  end.
+
+Section intro.
+  Context (p : prim) (g : generator).
+
+  Lemma implements1 t1 :
+    p.(prim_args) = [t1] →
+    (∀ cfg ct1 rt e1 env v1 v,
+       config_wf cfg →
+       subtyp ct1 t1 → subtyp rt p.(prim_ret) →
+       arg_ok cfg env ct1 e1 v1 →
+       p.(prim_sem) [v1] = Some v →
+       valid rt v →
+       ∃ e cs, g cfg [ct1] rt [e1] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+    implements p g.
+  Proof.
+    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
+    intros ????. inv_lists. eauto.
+  Qed.
+
+  Lemma implements2 t1 t2 :
+    p.(prim_args) = [t1; t2] →
+    (∀ cfg ct1 ct2 rt e1 e2 env v1 v2 v,
+       config_wf cfg →
+       subtyp ct1 t1 → subtyp ct2 t2 → subtyp rt p.(prim_ret) →
+       arg_ok cfg env ct1 e1 v1 →
+       arg_ok cfg env ct2 e2 v2 →
+       p.(prim_sem) [v1; v2] = Some v →
+       valid rt v →
+       ∃ e cs, g cfg [ct1; ct2] rt [e1; e2] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+    implements p g.
+  Proof.
+    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
+    intros ????. inv_lists. eauto.
+  Qed.
+
+  Lemma implements3 t1 t2 t3 :
+    p.(prim_args) = [t1; t2; t3] →
+    (∀ cfg ct1 ct2 ct3 rt e1 e2 e3 env v1 v2 v3 v,
+       config_wf cfg →
+       subtyp ct1 t1 → subtyp ct2 t2 → subtyp ct3 t3 → subtyp rt p.(prim_ret) →
+       arg_ok cfg env ct1 e1 v1 →
+       arg_ok cfg env ct2 e2 v2 →
+       arg_ok cfg env ct3 e3 v3 →
+       p.(prim_sem) [v1; v2; v3] = Some v →
+       valid rt v →
+       ∃ e cs, g cfg [ct1; ct2; ct3] rt [e1; e2; e3] = Ok (e, cs) ∧ result_ok cfg env rt e cs v) →
+    implements p g.
+  Proof.
+    intros Hargs H cfg cts rt es env vs v ?. rewrite Hargs.
+    intros ????. inv_lists. eauto.
+  Qed.
+End intro.

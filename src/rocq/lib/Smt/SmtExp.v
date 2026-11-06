@@ -119,8 +119,11 @@ Inductive exp :=
 
 (** ** Semantics *)
 
-(** [required_width n] returns the number of bits required to store the integer n. *)
-Definition required_width (n : N) : N := N.size n.
+(** [required_width n] is the width of the length field of a variable-width
+bitvector with maximum length [n]. It is the number of bits needed to store [n]
+as a signed integer, so it matches [required_width] (and therefore
+[lbits_index]) in [smt_gen.ml]. *)
+Definition required_width (n : N) : N := N.size n + 1.
 
 (** Values of SMT terms. Bitvectors are a width and their unsigned
 value, and variable-width bitvectors are a length (of width [iw]) with

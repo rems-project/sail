@@ -292,8 +292,8 @@ let rec exp_rec f f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 = fu
 
 (** val required_width : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
-let required_width =
-  BinNat.N.size
+let required_width n =
+  BinNat.N.add (BinNat.N.size n) Big_int_Z.unit_big_int
 
 type sval =
 | Bool of bool

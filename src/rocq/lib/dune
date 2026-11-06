@@ -27,6 +27,10 @@
   SailBase
   Smt.SmtCtyp
   Smt.SmtExp
+  Smt.SmtEval
+  Smt.SmtGen
+  Smt.SmtResize
+  Smt.SmtPrims
   Semantics
   Tactics
   TypeAnnot

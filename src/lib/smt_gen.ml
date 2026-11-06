@@ -216,6 +216,189 @@ let builtin_type_error fn cvals ret_ctyp_opt =
       raise (Reporting.err_todo l message)
   | None -> raise (Reporting.err_todo l (Printf.sprintf "%s : (%s)" fn args))
 
+(* Bridge to the verified generators extracted from
+   src/rocq/lib/Smt. Generators produce terms in the small language of
+   SmtExp.v, which we lower here into [smt_exp].
+
+   The Rocq term language allows zero-width bitvectors, which SMT-LIB
+   does not, so the lowering removes them. It also lowers the
+   non-SMT-LIB operations [Bvclz] and [Bvctz]. This lowering is not
+   verified. *)
+module Verified = struct
+  module V = Extraction.SmtExp
+  module VC = Extraction.SmtCtyp
+  module VG = Extraction.SmtGen
+
+  (* Jib types that the verified generators understand. [CT_sbits] is
+     widened to [CT_lbits], as [jib_smt.ml] represents both the same
+     way. *)
+  let ctyp : ctyp -> VC.ctyp option = function
+    | CT_lint -> Some VC.CT_lint
+    | CT_fint n -> Some (VC.CT_fint (Z.of_int n))
+    | CT_constant c -> Some (VC.CT_constant c)
+    | CT_lbits | CT_sbits _ -> Some VC.CT_lbits
+    | CT_fbits n -> Some (VC.CT_fbits (Z.of_int n))
+    | CT_bool -> Some VC.CT_bool
+    | _ -> None
+
+  (* Count leading and trailing zeros by binary search, for widths
+     that are a power of two. The result has width [ret_sz]. *)
+  let rec lzcnt ret_sz sz smt =
+    if sz = 1 then Ite (Fn ("=", [Extract (0, 0, sz, smt); bvzero 1]), bvint ret_sz Z.one, bvint ret_sz Z.zero)
+    else (
+      let hsz = sz / 2 in
+      Ite
+        ( Fn ("=", [Extract (sz - 1, hsz, sz, smt); bvzero hsz]),
+          Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); lzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))]),
+          lzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))
+        )
+    )
+
+  let rec tzcnt ret_sz sz smt =
+    if sz = 1 then Ite (Fn ("=", [smt; bvzero 1]), bvint ret_sz Z.one, bvint ret_sz Z.zero)
+    else (
+      let hsz = sz / 2 in
+      Ite
+        ( Fn ("=", [Extract (hsz - 1, 0, sz, smt); bvzero hsz]),
+          Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); tzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))]),
+          tzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))
+        )
+    )
+
+  let rec next_power_of_two m n = if m >= n then m else next_power_of_two (2 * m) n
+
+  (* The semantics of [Bvclz] and [Bvctz] in SmtExp.v: the count, as a
+     bitvector of the same width [n > 0] as the argument. *)
+  let clz n smt =
+    let p = next_power_of_two 1 n in
+    if p = n then lzcnt n n smt
+    else Fn ("bvsub", [lzcnt n p (Fn ("concat", [bvzero (p - n); smt])); bvint n (Z.of_int (p - n))])
+
+  let ctz n smt =
+    let p = next_power_of_two 1 n in
+    if p = n then tzcnt n n smt else tzcnt n p (Fn ("concat", [bvones (p - n); smt]))
+
+  let binop_name = function
+    | V.Bvadd -> "bvadd"
+    | V.Bvsub -> "bvsub"
+    | V.Bvmul -> "bvmul"
+    | V.Bvand -> "bvand"
+    | V.Bvor -> "bvor"
+    | V.Bvxor -> "bvxor"
+    | V.Bvshl -> "bvshl"
+    | V.Bvlshr -> "bvlshr"
+    | V.Bvashr -> "bvashr"
+    | V.Bvudiv -> "bvudiv"
+    | V.Bvurem -> "bvurem"
+    | V.Bvsdiv -> "bvsdiv"
+    | V.Bvsrem -> "bvsrem"
+
+  let cmpop_name = function V.Bvult -> "bvult" | V.Bvule -> "bvule" | V.Bvslt -> "bvslt" | V.Bvsle -> "bvsle"
+
+  (* Comparisons between zero-width bitvectors, which are all equal. *)
+  let cmpop_empty = function V.Bvult | V.Bvslt -> false | V.Bvule | V.Bvsle -> true
+
+  type sort = Bool | Bv of int | Sbv of int
+
+  let sort_of_v : V.sort -> sort = function
+    | V.SBool -> Bool
+    | V.SBitVec n -> Bv (Z.to_int n)
+    | V.SSbv n -> Sbv (Z.to_int n)
+
+  let ill_sorted () = Reporting.unreachable Parse_ast.Unknown __POS__ "Verified SMT generator produced ill-sorted term"
+
+  let width = function Bv n -> n | _ -> ill_sorted ()
+
+  (* [lower args exp] returns the sort of [exp] together with its
+     lowering. The lowering is [None] exactly when [exp] is a zero-width
+     bitvector. [args] gives the sort and lowering of each variable. *)
+  let rec lower (args : (sort * smt_exp option) array) (exp : V.exp) : sort * smt_exp option =
+    let lw e = lower args e in
+    let some e = match e with Some e -> e | None -> ill_sorted () in
+    let bool e = match lw e with Bool, Some e -> e | _ -> ill_sorted () in
+    match exp with
+    | V.Bool_lit b -> (Bool, Some (Bool_lit b))
+    | V.Bitvec_lit (n, b) ->
+        let n = Z.to_int n in
+        ( Bv n,
+          if n = 0 then None else Some (Bitvec_lit (Sail_lib.to_bits (Z.of_int n) b.Extraction.Definitions.bv_unsigned))
+        )
+    | V.Var x -> args.(Z.to_int x)
+    | V.Not e -> (Bool, Some (Fn ("not", [bool e])))
+    | V.And (e1, e2) -> (Bool, Some (Fn ("and", [bool e1; bool e2])))
+    | V.Or (e1, e2) -> (Bool, Some (Fn ("or", [bool e1; bool e2])))
+    | V.Eq (e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (_, None), (_, None) -> (Bool, Some (Bool_lit true))
+        | (_, Some e1), (_, Some e2) -> (Bool, Some (Fn ("=", [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Ite (c, t, e) -> (
+        let c = bool c in
+        match (lw t, lw e) with
+        | (s, None), (_, None) -> (s, None)
+        | (s, Some t), (_, Some e) -> (s, Some (Ite (c, t, e)))
+        | _ -> ill_sorted ()
+      )
+    | V.Unop (op, e) -> (
+        match lw e with
+        | s, None -> (s, None)
+        | s, Some e ->
+            let n = width s in
+            ( s,
+              Some
+                ( match op with
+                | V.Bvnot -> Fn ("bvnot", [e])
+                | V.Bvneg -> Fn ("bvneg", [e])
+                | V.Bvclz -> clz n e
+                | V.Bvctz -> ctz n e
+                )
+            )
+      )
+    | V.Binop (op, e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (s, None), (_, None) -> (s, None)
+        | (s, Some e1), (_, Some e2) -> (s, Some (Fn (binop_name op, [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Cmp (op, e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (_, None), (_, None) -> (Bool, Some (Bool_lit (cmpop_empty op)))
+        | (_, Some e1), (_, Some e2) -> (Bool, Some (Fn (cmpop_name op, [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Concat (e1, e2) -> (
+        let s1, e1 = lw e1 in
+        let s2, e2 = lw e2 in
+        let s = Bv (width s1 + width s2) in
+        match (e1, e2) with None, e | e, None -> (s, e) | Some e1, Some e2 -> (s, Some (Fn ("concat", [e1; e2])))
+      )
+    | V.Extract (hi, lo, w, e) ->
+        let hi = Z.to_int hi and lo = Z.to_int lo and w = Z.to_int w in
+        (Bv (hi - lo + 1), Some (Extract (hi, lo, w, some (snd (lw e)))))
+    | V.ZeroExtend (w, k, e) | V.SignExtend (w, k, e) -> (
+        let w = Z.to_int w and k = Z.to_int k in
+        let signed = match exp with V.SignExtend _ -> true | _ -> false in
+        match snd (lw e) with
+        | _ when w = 0 -> (Bv 0, None)
+        (* Both extensions of a zero-width bitvector are zero *)
+        | None -> (Bv w, Some (bvzero w))
+        | Some e when k = 0 -> (Bv w, Some e)
+        | Some e -> (Bv w, Some (if signed then SignExtend (w, k, e) else ZeroExtend (w, k, e)))
+      )
+    | V.Sbv_mk (len, contents) ->
+        let s, contents = lw contents in
+        (Sbv (width s), Some (Fn ("Bits", [some (snd (lw len)); some contents])))
+    | V.Sbv_len e -> (
+        match lw e with
+        | Sbv n, Some e -> (Bv (Z.to_int (V.required_width (Z.of_int n))), Some (Fn ("len", [e])))
+        | _ -> ill_sorted ()
+      )
+    | V.Sbv_contents e -> (
+        match lw e with Sbv n, Some e -> (Bv n, Some (Fn ("contents", [e]))) | _ -> ill_sorted ()
+      )
+end
+
 type undefined_mode = Undefined_zeros | Undefined_bits | Undefined_disable
 
 module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
@@ -1470,9 +1653,60 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
   let ternary_primop f =
     Some (fun args ret_ctyp -> match args with [v1; v2; v3] -> f v1 v2 v3 ret_ctyp | _ -> arity_error)
 
+  let verified_config =
+    { Verified.VC.cfg_lint_width = Z.of_int lint_size; Verified.VC.cfg_lbits_width = Z.of_int lbits_size }
+
+  (* Run a verified generator from src/rocq/lib/Smt. Returns [None]
+     if the argument or return types are not supported, or if the
+     generator returns [Error], so the caller can fall back to another
+     implementation. Overflow checks from the generator are added with
+     [overflow_check]. *)
+  let verified_primop (gen : Extraction.SmtGen.generator) args ret_ctyp =
+    let open Verified in
+    match (Util.option_all (List.map (fun v -> ctyp (cval_ctyp v)) args), ctyp ret_ctyp) with
+    | Some ctyps, Some ret_vctyp -> (
+        let vars = List.mapi (fun i _ -> V.Var (Z.of_int i)) args in
+        match gen verified_config ctyps ret_vctyp vars with
+        | VG.Ok (exp, checks) ->
+            Some
+              (let* smt_args =
+                 mapM
+                   (fun (arg, vctyp) ->
+                     match sort_of_v (VC.ctyp_sort verified_config vctyp) with
+                     | Bv 0 -> return (Bv 0, None)
+                     | sort ->
+                         let* smt = smt_cval arg in
+                         return (sort, Some smt)
+                   )
+                   (List.combine args ctyps)
+               in
+               let smt_args = Array.of_list smt_args in
+               let* _ =
+                 iterM
+                   (fun check ->
+                     match lower smt_args check with Bool, Some check -> overflow_check check | _ -> ill_sorted ()
+                   )
+                   checks
+               in
+               match lower smt_args exp with
+               | _, Some smt -> return smt
+               | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
+              )
+        | VG.Error _ -> None
+      )
+    | _ -> None
+
+  let verified gen fallback args ret_ctyp =
+    match verified_primop gen args ret_ctyp with Some m -> m | None -> fallback args ret_ctyp
+
+  let verified_builtin gen fallback = Some (verified gen fallback)
+
   let builtin ?(allow_io = true) ?(undefined = Undefined_disable) = function
     | "eq_bit" -> binary_primop (binary_smt "=")
-    | "eq_bool" -> binary_primop (binary_smt "=")
+    | "eq_bool" ->
+        verified_builtin Extraction.SmtPrims.gen_eq_bool (fun args ret_ctyp ->
+            match args with [v1; v2] -> binary_smt "=" v1 v2 ret_ctyp | _ -> arity_error
+        )
     | "eq_string" -> binary_primop (binary_smt "=")
     | "eq_int" -> binary_primop_simple builtin_eq_int
     | "not" -> unary_primop (unary_smt "not")
