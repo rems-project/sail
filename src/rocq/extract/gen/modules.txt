@@ -49,6 +49,8 @@ SmtCtyp
 SmtExp
 SmtGen
 SmtPrims
+SmtResize
+SmtInt
 Specif
 String0
 TransferBitvectorInterval

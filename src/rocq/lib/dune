@@ -31,6 +31,7 @@
   Smt.SmtGen
   Smt.SmtSpec
   Smt.SmtResize
+  Smt.SmtInt
   Smt.SmtPrims
   Semantics
   Tactics

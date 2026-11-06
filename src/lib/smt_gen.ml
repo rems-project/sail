@@ -710,6 +710,66 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
   let builtin_tdiv_int = builtin_arith ~fold:false "bvsdiv" Sail_lib.tdiv_int (fun x -> x)
   let builtin_tmod_int = builtin_arith ~fold:false "bvsrem" Sail_lib.tmod_int (fun x -> x)
 
+  let verified_config =
+    { Verified.VC.cfg_lint_width = Z.of_int lint_size; Verified.VC.cfg_lbits_width = Z.of_int lbits_size }
+
+  (* Run a verified generator from src/rocq/lib/Smt. Returns [None]
+     if the argument or return types are not supported, or if the
+     generator returns [Error], so the caller can fall back to another
+     implementation. Overflow checks from the generator are added with
+     [overflow_check]. *)
+  let verified_primop (gen : Extraction.SmtGen.generator) args ret_ctyp =
+    let open Verified in
+    match (Util.option_all (List.map (fun v -> ctyp (cval_ctyp v)) args), ctyp ret_ctyp) with
+    | Some ctyps, Some ret_vctyp -> (
+        let vars = List.mapi (fun i _ -> V.Var (Z.of_int i)) args in
+        match gen verified_config ctyps ret_vctyp vars with
+        | VG.Ok (exp, checks) ->
+            Some
+              (let* smt_args =
+                 mapM
+                   (fun (arg, vctyp) ->
+                     match sort_of_v (VC.ctyp_sort verified_config vctyp) with
+                     | Bv 0 -> return (Bv 0, None)
+                     | sort ->
+                         let* smt = smt_cval arg in
+                         return (sort, Some smt)
+                   )
+                   (List.combine args ctyps)
+               in
+               let smt_args = Array.of_list smt_args in
+               let* _ =
+                 iterM
+                   (fun check ->
+                     match lower smt_args check with Bool, Some check -> overflow_check check | _ -> ill_sorted ()
+                   )
+                   checks
+               in
+               match lower smt_args exp with
+               | _, Some smt -> return smt
+               | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
+              )
+        | VG.Error _ -> None
+      )
+    | _ -> None
+
+  let verified gen fallback args ret_ctyp =
+    match verified_primop gen args ret_ctyp with Some m -> m | None -> fallback args ret_ctyp
+
+  let verified_builtin gen fallback = Some (verified gen fallback)
+
+  let verified_arity () = Reporting.unreachable Parse_ast.Unknown __POS__ "Verified primitive with incorrect arity"
+
+  let verified1 gen fallback v ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v] -> fallback v ret_ctyp | _ -> verified_arity ())
+      [v] ret_ctyp
+
+  let verified2 gen fallback v1 v2 ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v1; v2] -> fallback v1 v2 ret_ctyp | _ -> verified_arity ())
+      [v1; v2] ret_ctyp
+
   let int_comparison fn big_int_fn v1 v2 =
     let* sv1 = smt_cval v1 in
     let* sv2 = smt_cval v2 in
@@ -750,12 +810,17 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | CT_lint, CT_fint sz when sz < lint_size -> return (Fn (fn, [sv1; SignExtend (lint_size, lint_size - sz, sv2)]))
     | _, _ -> builtin_type_error fn [v1; v2] None
 
-  let builtin_eq_int = int_comparison "=" Z.equal
+  (* Comparisons are always generated at return type [CT_bool]; the
+     fallback ignores the return type. *)
+  let verified_comparison gen fn big_int_fn v1 v2 =
+    verified2 gen (fun v1 v2 _ -> int_comparison fn big_int_fn v1 v2) v1 v2 CT_bool
 
-  let builtin_lt = int_comparison "bvslt" Z.lt
-  let builtin_lteq = int_comparison "bvsle" Z.leq
-  let builtin_gt = int_comparison "bvsgt" Z.gt
-  let builtin_gteq = int_comparison "bvsge" Z.geq
+  let builtin_eq_int = verified_comparison Extraction.SmtInt.gen_eq_int "=" Z.equal
+
+  let builtin_lt = verified_comparison Extraction.SmtInt.gen_lt "bvslt" Z.lt
+  let builtin_lteq = verified_comparison Extraction.SmtInt.gen_lteq "bvsle" Z.leq
+  let builtin_gt = verified_comparison Extraction.SmtInt.gen_gt "bvsgt" Z.gt
+  let builtin_gteq = verified_comparison Extraction.SmtInt.gen_gteq "bvsge" Z.geq
 
   let builtin_signed v ret_ctyp =
     let* sv = smt_cval v in
@@ -1653,54 +1718,6 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
   let ternary_primop f =
     Some (fun args ret_ctyp -> match args with [v1; v2; v3] -> f v1 v2 v3 ret_ctyp | _ -> arity_error)
 
-  let verified_config =
-    { Verified.VC.cfg_lint_width = Z.of_int lint_size; Verified.VC.cfg_lbits_width = Z.of_int lbits_size }
-
-  (* Run a verified generator from src/rocq/lib/Smt. Returns [None]
-     if the argument or return types are not supported, or if the
-     generator returns [Error], so the caller can fall back to another
-     implementation. Overflow checks from the generator are added with
-     [overflow_check]. *)
-  let verified_primop (gen : Extraction.SmtGen.generator) args ret_ctyp =
-    let open Verified in
-    match (Util.option_all (List.map (fun v -> ctyp (cval_ctyp v)) args), ctyp ret_ctyp) with
-    | Some ctyps, Some ret_vctyp -> (
-        let vars = List.mapi (fun i _ -> V.Var (Z.of_int i)) args in
-        match gen verified_config ctyps ret_vctyp vars with
-        | VG.Ok (exp, checks) ->
-            Some
-              (let* smt_args =
-                 mapM
-                   (fun (arg, vctyp) ->
-                     match sort_of_v (VC.ctyp_sort verified_config vctyp) with
-                     | Bv 0 -> return (Bv 0, None)
-                     | sort ->
-                         let* smt = smt_cval arg in
-                         return (sort, Some smt)
-                   )
-                   (List.combine args ctyps)
-               in
-               let smt_args = Array.of_list smt_args in
-               let* _ =
-                 iterM
-                   (fun check ->
-                     match lower smt_args check with Bool, Some check -> overflow_check check | _ -> ill_sorted ()
-                   )
-                   checks
-               in
-               match lower smt_args exp with
-               | _, Some smt -> return smt
-               | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
-              )
-        | VG.Error _ -> None
-      )
-    | _ -> None
-
-  let verified gen fallback args ret_ctyp =
-    match verified_primop gen args ret_ctyp with Some m -> m | None -> fallback args ret_ctyp
-
-  let verified_builtin gen fallback = Some (verified gen fallback)
-
   let builtin ?(allow_io = true) ?(undefined = Undefined_disable) = function
     | "eq_bit" -> binary_primop (binary_smt "=")
     | "eq_bool" ->
@@ -1714,10 +1731,10 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "lteq" -> binary_primop_simple builtin_lteq
     | "gt" -> binary_primop_simple builtin_gt
     | "gteq" -> binary_primop_simple builtin_gteq
-    | "add_int" -> binary_primop builtin_add_int
-    | "sub_int" -> binary_primop builtin_sub_int
+    | "add_int" -> binary_primop (verified2 Extraction.SmtInt.gen_add_int builtin_add_int)
+    | "sub_int" -> binary_primop (verified2 Extraction.SmtInt.gen_sub_int builtin_sub_int)
     | "mult_int" -> binary_primop builtin_mult_int
-    | "neg_int" -> unary_primop builtin_neg_int
+    | "neg_int" -> unary_primop (verified1 Extraction.SmtInt.gen_neg_int builtin_neg_int)
     | "abs_int" -> unary_primop builtin_abs_int
     | "max_int" -> binary_primop builtin_max_int
     | "min_int" -> binary_primop builtin_min_int

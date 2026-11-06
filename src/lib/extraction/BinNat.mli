@@ -11,6 +11,8 @@ module N :
 
   val compare : Big_int_Z.big_int -> Big_int_Z.big_int -> comparison
 
+  val leb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
   val coq_lor : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val coq_land : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
@@ -22,6 +24,10 @@ module N :
   val mul : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val eqb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val ltb : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
+
+  val max : Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int
 
   val size : Big_int_Z.big_int -> Big_int_Z.big_int
 
