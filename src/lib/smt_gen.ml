@@ -312,8 +312,44 @@ module Verified = struct
   (* [lower args exp] returns the sort of [exp] together with its
      lowering. The lowering is [None] exactly when [exp] is a zero-width
      bitvector. [args] gives the sort and lowering of each variable. *)
-  let rec lower (args : (sort * smt_exp option) array) (exp : V.exp) : sort * smt_exp option =
-    let lw e = lower args e in
+  (* Raised when a term contains a variable-width bitvector whose maximum
+     length is not the [CT_lbits] width, which has no SMT representation. *)
+  exception Unsupported_sbv of int
+
+  (* Generators build intermediate variable-width bitvectors of any
+     maximum length, but only take them apart again, so we remove them:
+     the length and contents of [Sbv_mk len contents] are [len] and
+     [contents], and two such values are equal when their lengths and
+     contents are (as the generators keep contents canonical). *)
+  let rec simplify (exp : V.exp) : V.exp =
+    match exp with
+    | V.Bool_lit _ | V.Bitvec_lit _ | V.Var _ -> exp
+    | V.Not e -> V.Not (simplify e)
+    | V.And (e1, e2) -> V.And (simplify e1, simplify e2)
+    | V.Or (e1, e2) -> V.Or (simplify e1, simplify e2)
+    | V.Eq (e1, e2) -> (
+        match (simplify e1, simplify e2) with
+        | V.Sbv_mk (l1, c1), V.Sbv_mk (l2, c2) -> V.And (V.Eq (l1, l2), V.Eq (c1, c2))
+        | e1, e2 -> V.Eq (e1, e2)
+      )
+    | V.Ite (c, t, e) -> V.Ite (simplify c, simplify t, simplify e)
+    | V.Unop (op, e) -> V.Unop (op, simplify e)
+    | V.Binop (op, e1, e2) -> V.Binop (op, simplify e1, simplify e2)
+    | V.Cmp (op, e1, e2) -> V.Cmp (op, simplify e1, simplify e2)
+    | V.Concat (e1, e2) -> V.Concat (simplify e1, simplify e2)
+    | V.Extract (hi, lo, w, e) -> V.Extract (hi, lo, w, simplify e)
+    | V.ZeroExtend (w, k, e) -> V.ZeroExtend (w, k, simplify e)
+    | V.SignExtend (w, k, e) -> V.SignExtend (w, k, simplify e)
+    | V.Sbv_mk (len, contents) -> V.Sbv_mk (simplify len, simplify contents)
+    | V.Sbv_len e -> (
+        match simplify e with V.Sbv_mk (len, _) -> len | e -> V.Sbv_len e
+      )
+    | V.Sbv_contents e -> (
+        match simplify e with V.Sbv_mk (_, contents) -> contents | e -> V.Sbv_contents e
+      )
+
+  let rec lower ~lbits (args : (sort * smt_exp option) array) (exp : V.exp) : sort * smt_exp option =
+    let lw e = lower ~lbits args e in
     let some e = match e with Some e -> e | None -> ill_sorted () in
     let bool e = match lw e with Bool, Some e -> e | _ -> ill_sorted () in
     match exp with
@@ -388,6 +424,7 @@ module Verified = struct
       )
     | V.Sbv_mk (len, contents) ->
         let s, contents = lw contents in
+        if width s <> lbits then raise (Unsupported_sbv (width s));
         (Sbv (width s), Some (Fn ("Bits", [some (snd (lw len)); some contents])))
     | V.Sbv_len e -> (
         match lw e with
@@ -725,30 +762,47 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         let vars = List.mapi (fun i _ -> V.Var (Z.of_int i)) args in
         match gen verified_config ctyps ret_vctyp vars with
         | VG.Ok (exp, checks) ->
-            Some
-              (let* smt_args =
-                 mapM
-                   (fun (arg, vctyp) ->
-                     match sort_of_v (VC.ctyp_sort verified_config vctyp) with
-                     | Bv 0 -> return (Bv 0, None)
-                     | sort ->
-                         let* smt = smt_cval arg in
-                         return (sort, Some smt)
-                   )
-                   (List.combine args ctyps)
-               in
-               let smt_args = Array.of_list smt_args in
-               let* _ =
-                 iterM
-                   (fun check ->
-                     match lower smt_args check with Bool, Some check -> overflow_check check | _ -> ill_sorted ()
-                   )
-                   checks
-               in
-               match lower smt_args exp with
-               | _, Some smt -> return smt
-               | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
-              )
+            let exp = simplify exp in
+            let checks = List.map simplify checks in
+            let arg_sorts = List.map (fun vctyp -> sort_of_v (VC.ctyp_sort verified_config vctyp)) ctyps in
+            (* Check that the result can be lowered, using placeholders for the arguments *)
+            let dummy_args =
+              Array.of_list (List.map (fun sort -> (sort, match sort with Bv 0 -> None | _ -> Some Unit)) arg_sorts)
+            in
+            let lowerable =
+              try
+                List.iter (fun e -> ignore (lower ~lbits:lbits_size dummy_args e)) (exp :: checks);
+                true
+              with Unsupported_sbv _ -> false
+            in
+            if not lowerable then None
+            else
+              Some
+                (let* smt_args =
+                   mapM
+                     (fun (arg, vctyp) ->
+                       match sort_of_v (VC.ctyp_sort verified_config vctyp) with
+                       | Bv 0 -> return (Bv 0, None)
+                       | sort ->
+                           let* smt = smt_cval arg in
+                           return (sort, Some smt)
+                     )
+                     (List.combine args ctyps)
+                 in
+                 let smt_args = Array.of_list smt_args in
+                 let* _ =
+                   iterM
+                     (fun check ->
+                       match lower ~lbits:lbits_size smt_args check with
+                       | Bool, Some check -> overflow_check check
+                       | _ -> ill_sorted ()
+                     )
+                     checks
+                 in
+                 match lower ~lbits:lbits_size smt_args exp with
+                 | _, Some smt -> return smt
+                 | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
+                )
         | VG.Error _ -> None
       )
     | _ -> None
@@ -1768,10 +1822,10 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
                builtin_type_error name [v1; v2] (Some ret_ctyp)
            )
           )
-    | "zeros" -> unary_primop builtin_zeros
-    | "ones" -> unary_primop builtin_ones
-    | "zero_extend" -> binary_primop builtin_zero_extend
-    | "sign_extend" -> binary_primop builtin_sign_extend
+    | "zeros" -> unary_primop (verified1 Extraction.SmtExtend.gen_zeros builtin_zeros)
+    | "ones" -> unary_primop (verified1 Extraction.SmtExtend.gen_ones builtin_ones)
+    | "zero_extend" -> binary_primop (verified2 Extraction.SmtExtend.gen_zero_extend builtin_zero_extend)
+    | "sign_extend" -> binary_primop (verified2 Extraction.SmtExtend.gen_sign_extend builtin_sign_extend)
     | "sail_signed" -> unary_primop builtin_signed
     | "sail_unsigned" -> unary_primop builtin_unsigned
     | "slice" -> ternary_primop builtin_slice
@@ -1780,13 +1834,13 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "add_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits_int (builtin_arith_bits_int "bvadd"))
     | "sub_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits (builtin_arith_bits "bvsub"))
     | "sub_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits_int (builtin_arith_bits_int "bvsub"))
-    | "append" -> binary_primop builtin_append
+    | "append" | "append_64" -> binary_primop (verified2 Extraction.SmtExtend.gen_append builtin_append)
     | "get_slice_int" -> ternary_primop builtin_get_slice_int
     | "eq_bits" -> binary_primop_simple builtin_eq_bits
     | "neq_bits" -> binary_primop_simple builtin_neq_bits
     | "not_bits" -> unary_primop (verified1 Extraction.SmtBits.gen_not_bits builtin_not_bits)
-    | "sail_truncate" -> binary_primop builtin_sail_truncate
-    | "sail_truncateLSB" -> binary_primop builtin_sail_truncateLSB
+    | "sail_truncate" -> binary_primop (verified2 Extraction.SmtExtend.gen_truncate builtin_sail_truncate)
+    | "sail_truncateLSB" -> binary_primop (verified2 Extraction.SmtExtend.gen_truncateLSB builtin_sail_truncateLSB)
     | "shiftl" -> binary_primop (builtin_shift "bvshl")
     | "shiftr" -> binary_primop (builtin_shift "bvlshr")
     | "arith_shiftr" -> binary_primop (builtin_shift "bvashr")

@@ -53,6 +53,7 @@ SmtResize
 SmtInt
 SmtView
 SmtBits
+SmtExtend
 Specif
 String0
 TransferBitvectorInterval
