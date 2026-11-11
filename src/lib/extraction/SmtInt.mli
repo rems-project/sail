@@ -55,3 +55,19 @@ val gen_max_int : generator
 val gen_min_int : generator
 
 val gen_sub_nat : generator
+
+val tdiv_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val tmod_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val ediv_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val emod_op : Big_int_Z.big_int -> exp -> exp -> exp
+
+val gen_tdiv_int : generator
+
+val gen_tmod_int : generator
+
+val gen_ediv_int : generator
+
+val gen_emod_int : generator

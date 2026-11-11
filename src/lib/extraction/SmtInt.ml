@@ -252,3 +252,56 @@ let gen_min_int =
 let gen_sub_nat =
   gen_int2 sub_nat sub_nat_op (fun m1 m2 ->
     N.add (N.max m1 m2) Big_int_Z.unit_big_int) false
+
+(** val tdiv_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let tdiv_op w e1 e2 =
+  Ite ((Eq (e2, (lit w Big_int_Z.zero_big_int))),
+    (lit w Big_int_Z.zero_big_int), (Binop (Bvsdiv, e1, e2)))
+
+(** val tmod_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let tmod_op _ e1 e2 =
+  Binop (Bvsrem, e1, e2)
+
+(** val ediv_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let ediv_op w e1 e2 =
+  let q = Binop (Bvsdiv, e1, e2) in
+  let r = Binop (Bvsrem, e1, e2) in
+  Ite ((Eq (e2, (lit w Big_int_Z.zero_big_int))),
+  (lit w Big_int_Z.zero_big_int), (Ite ((Cmp (Bvslt, r,
+  (lit w Big_int_Z.zero_big_int))), (Ite ((Cmp (Bvslt,
+  (lit w Big_int_Z.zero_big_int), e2)), (Binop (Bvsub, q,
+  (lit w Big_int_Z.unit_big_int))), (Binop (Bvadd, q,
+  (lit w Big_int_Z.unit_big_int))))), q)))
+
+(** val emod_op : Big_int_Z.big_int -> exp -> exp -> exp **)
+
+let emod_op w e1 e2 =
+  let r = Binop (Bvsrem, e1, e2) in
+  Ite ((Cmp (Bvslt, r, (lit w Big_int_Z.zero_big_int))), (Ite ((Cmp (Bvslt,
+  e2, (lit w Big_int_Z.zero_big_int))), (Binop (Bvsub, r, e2)), (Binop
+  (Bvadd, r, e2)))), r)
+
+(** val gen_tdiv_int : generator **)
+
+let gen_tdiv_int =
+  gen_int2 tdiv_int tdiv_op (fun m1 m2 ->
+    N.add (N.max m1 m2) Big_int_Z.unit_big_int) false
+
+(** val gen_tmod_int : generator **)
+
+let gen_tmod_int =
+  gen_int2 tmod_int tmod_op N.max false
+
+(** val gen_ediv_int : generator **)
+
+let gen_ediv_int =
+  gen_int2 ediv_int ediv_op (fun m1 m2 ->
+    N.add (N.max m1 m2) Big_int_Z.unit_big_int) false
+
+(** val gen_emod_int : generator **)
+
+let gen_emod_int =
+  gen_int2 emod_int emod_op N.max false

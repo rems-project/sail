@@ -844,3 +844,266 @@ Proof. apply gen_int2_correct; [exact op_min | exact width_min_spec | done | don
 
 Theorem gen_sub_nat_correct : implements sub_nat_prim gen_sub_nat.
 Proof. apply gen_int2_correct; [exact op_sub_nat | exact width_sub_nat_spec | done | done | done | sem_pre_tac]. Qed.
+
+(** ** Division *)
+
+(** *** Integer facts *)
+
+Lemma rem_0_r a : Z.rem a 0 = a.
+Proof. by destruct a. Qed.
+
+Lemma quot_0_r a : Z.quot a 0 = 0.
+Proof. by destruct a. Qed.
+
+Lemma rem_props a b :
+  Z.abs (Z.rem a b) ≤ Z.abs a ∧ (0 ≤ a → 0 ≤ Z.rem a b) ∧ (a ≤ 0 → Z.rem a b ≤ 0).
+Proof.
+  destruct (Z.eq_dec b 0) as [-> | Hb].
+  { rewrite rem_0_r. lia. }
+  split; [| split; [by apply Z.rem_nonneg | by apply Z.rem_nonpos]].
+  rewrite <- Z.rem_abs by done. apply Z.rem_le; lia.
+Qed.
+
+Lemma quot_abs_le a b : Z.abs (Z.quot a b) ≤ Z.abs a.
+Proof.
+  destruct (Z.eq_dec b 0) as [-> | Hb].
+  { rewrite quot_0_r. lia. }
+  rewrite <- Z.quot_abs by done.
+  pose proof (Z.quot_rem' (Z.abs a) (Z.abs b)).
+  pose proof (Z.quot_pos (Z.abs a) (Z.abs b) ltac:(lia) ltac:(lia)).
+  pose proof (Z.rem_nonneg (Z.abs a) (Z.abs b) ltac:(lia) ltac:(lia)).
+  nia.
+Qed.
+
+Lemma ediv_abs_le a b : Z.abs (PrimInt.ediv_int a b) ≤ Z.abs a.
+Proof.
+  unfold PrimInt.ediv_int.
+  destruct (Z.eq_dec b 0) as [-> | Hb]; [simpl; lia |].
+  pose proof (Z.div_mod a (Z.abs b) ltac:(lia)).
+  pose proof (Z.mod_pos_bound a (Z.abs b) ltac:(lia)).
+  set (q := a / Z.abs b) in *. set (r := a mod Z.abs b) in *.
+  assert (Z.abs q ≤ Z.abs a) by nia.
+  destruct (Z.sgn_spec b) as [[? ->] | [[? ->] | [? ->]]]; lia.
+Qed.
+
+(** Euclidean division in terms of truncating division. *)
+Lemma ediv_quot a b :
+  b ≠ 0 →
+  PrimInt.ediv_int a b =
+    if Z.rem a b <? 0 then (if 0 <? b then Z.quot a b - 1 else Z.quot a b + 1) else Z.quot a b.
+Proof.
+  intros Hb. unfold PrimInt.ediv_int.
+  pose proof (Z.quot_rem' a b). pose proof (Z.rem_bound_abs a b Hb).
+  set (t := Z.quot a b) in *. set (r := Z.rem a b) in *.
+  destruct (Z.ltb_spec r 0) as [Hr | Hr]; destruct (Z.ltb_spec 0 b) as [Hbp | Hbn].
+  - rewrite Z.sgn_pos, Z.abs_eq by lia. rewrite Z.mul_1_l.
+    symmetry; apply Z.div_unique with (r + b); lia.
+  - rewrite Z.sgn_neg, Z.abs_neq by lia.
+    assert (a / - b = - t - 1) as -> by (symmetry; apply Z.div_unique with (r - b); lia). lia.
+  - rewrite Z.sgn_pos, Z.abs_eq by lia. rewrite Z.mul_1_l.
+    symmetry; apply Z.div_unique with r; lia.
+  - rewrite Z.sgn_neg, Z.abs_neq by lia.
+    assert (a / - b = - t) as -> by (symmetry; apply Z.div_unique with r; lia). lia.
+Qed.
+
+(** Euclidean modulus in terms of the truncating remainder. *)
+Lemma emod_rem a b :
+  PrimInt.emod_int a b =
+    if Z.rem a b <? 0 then (if b <? 0 then Z.rem a b - b else Z.rem a b + b) else Z.rem a b.
+Proof.
+  unfold PrimInt.emod_int.
+  destruct (Z.eq_dec b 0) as [-> | Hb].
+  { rewrite rem_0_r, Z.mod_0_r. simpl. destruct (Z.ltb_spec a 0); lia. }
+  pose proof (Z.quot_rem' a b). pose proof (Z.rem_bound_abs a b Hb).
+  set (t := Z.quot a b) in *. set (r := Z.rem a b) in *.
+  destruct (Z.ltb_spec r 0) as [Hr | Hr]; destruct (Z.ltb_spec b 0) as [Hbn | Hbp].
+  - rewrite Z.abs_neq by lia. symmetry; apply Z.mod_unique with (- t - 1); lia.
+  - rewrite Z.abs_eq by lia. symmetry; apply Z.mod_unique with (t - 1); lia.
+  - rewrite Z.abs_neq by lia. symmetry; apply Z.mod_unique with (- t); lia.
+  - rewrite Z.abs_eq by lia. symmetry; apply Z.mod_unique with t; lia.
+Qed.
+
+(** *** SMT operations *)
+
+Lemma bv_unsigned_zero_iff n (y : bv n) : bv_unsigned y = 0 ↔ bv_signed y = 0.
+Proof.
+  split.
+  - intros H. unfold bv_signed. rewrite H. apply bv_swrap_0.
+  - intros H. rewrite <- bv_wrap_signed, H. apply bv_wrap_0.
+Qed.
+
+Lemma smt_sdiv_nonzero n (x y : bv n) : bv_signed y ≠ 0 → smt_sdiv x y = bv_quots x y.
+Proof.
+  intros Hy. unfold smt_sdiv.
+  destruct (Z.eqb_spec (bv_unsigned y) 0) as [H%bv_unsigned_zero_iff | _]; [done |]. done.
+Qed.
+
+Lemma unsigned_zero w : bv_unsigned (Z_to_bv w 0) = 0.
+Proof. by rewrite Z_to_bv_unsigned, bv_wrap_0. Qed.
+
+(** The remainder is exact: it is no larger than the dividend. *)
+Lemma rem_signed_exact w (x y : bv w) :
+  bv_swrap w (Z.rem (bv_signed x) (bv_signed y)) = Z.rem (bv_signed x) (bv_signed y).
+Proof.
+  destruct (decide (w = 0%N)) as [-> | Hw].
+  { by rewrite !bv_signed_N_0, bv_swrap_0. }
+  apply bv_swrap_small. pose proof (bv_signed_in_range w x Hw).
+  pose proof (rem_props (bv_signed x) (bv_signed y)). lia.
+Qed.
+
+Lemma eval_eq_zero env e w (y : bv w) :
+  eval env e = Some (Bv w y) →
+  eval env (Eq e (lit w 0)) = Some (Bool (bool_decide (bv_signed y = 0))).
+Proof.
+  intros He. rewrite (eval_eq_bv env e (lit w 0) w y _ He (eval_lit_Z env w 0)), unsigned_zero.
+  do 2 f_equal. apply bool_decide_ext, bv_unsigned_zero_iff.
+Qed.
+
+Definition tdiv_op (w : N) (e1 e2 : exp) : exp :=
+  Ite (Eq e2 (lit w 0)) (lit w 0) (Binop Bvsdiv e1 e2).
+
+Definition tmod_op (w : N) (e1 e2 : exp) : exp := Binop Bvsrem e1 e2.
+
+Definition ediv_op (w : N) (e1 e2 : exp) : exp :=
+  let q := Binop Bvsdiv e1 e2 in
+  let r := Binop Bvsrem e1 e2 in
+  Ite (Eq e2 (lit w 0)) (lit w 0)
+    (Ite (Cmp Bvslt r (lit w 0))
+       (Ite (Cmp Bvslt (lit w 0) e2) (Binop Bvsub q (lit w 1)) (Binop Bvadd q (lit w 1)))
+       q).
+
+Definition emod_op (w : N) (e1 e2 : exp) : exp :=
+  let r := Binop Bvsrem e1 e2 in
+  Ite (Cmp Bvslt r (lit w 0))
+    (Ite (Cmp Bvslt e2 (lit w 0)) (Binop Bvsub r e2) (Binop Bvadd r e2))
+    r.
+
+Lemma op_tdiv : op2_spec PrimInt.tdiv_int tdiv_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_eq_zero env e2 w y H2) as Hz.
+  pose proof (eval_binop env Bvsdiv e1 e2 w x y H1 H2) as Hd.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ w _ _ Hz (eval_lit_Z env w 0) Hd) |].
+  unfold PrimInt.tdiv_int. case_bool_decide as Hy.
+  - by rewrite Hy, quot_0_r, signed_zero, bv_swrap_0.
+  - simpl. rewrite smt_sdiv_nonzero by done. by rewrite bv_quots_signed.
+Qed.
+
+Lemma op_tmod : op2_spec PrimInt.tmod_int tmod_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  eexists. split; [exact (eval_binop env Bvsrem e1 e2 w x y H1 H2) |].
+  simpl. by rewrite bv_rems_signed.
+Qed.
+
+Lemma op_ediv : op2_spec PrimInt.ediv_int ediv_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_eq_zero env e2 w y H2) as Hz.
+  pose proof (eval_binop env Bvsdiv e1 e2 w x y H1 H2) as Hq.
+  pose proof (eval_binop env Bvsrem e1 e2 w x y H1 H2) as Hr.
+  pose proof (eval_cmp env Bvslt _ _ w _ _ Hr (eval_lit_Z env w 0)) as Hc1.
+  pose proof (eval_cmp env Bvslt _ _ w _ _ (eval_lit_Z env w 0) H2) as Hc2.
+  pose proof (eval_binop env Bvsub _ _ w _ _ Hq (eval_lit_Z env w 1)) as Hsub.
+  pose proof (eval_binop env Bvadd _ _ w _ _ Hq (eval_lit_Z env w 1)) as Hadd.
+  eexists. split.
+  { exact (eval_ite_bv env _ _ _ _ w _ _ Hz (eval_lit_Z env w 0)
+             (eval_ite_bv env _ _ _ _ w _ _ Hc1 (eval_ite_bv env _ _ _ _ w _ _ Hc2 Hsub Hadd) Hq)). }
+  case_bool_decide as Hy.
+  { unfold PrimInt.ediv_int. by rewrite Hy, signed_zero, bv_swrap_0. }
+  rewrite ediv_quot by done. simpl.
+  rewrite smt_sdiv_nonzero by done.
+  rewrite bv_rems_signed, rem_signed_exact, signed_zero.
+  destruct (Z.ltb (Z.rem _ _) 0), (Z.ltb 0 (bv_signed y)).
+  - apply bv_signed_of_wrap. rewrite bv_sub_unsigned, bv_quots_unsigned, Z_to_bv_unsigned.
+    by rewrite bv_wrap_sub_idemp.
+  - apply bv_signed_of_wrap. rewrite bv_add_unsigned, bv_quots_unsigned, Z_to_bv_unsigned.
+    by rewrite bv_wrap_add_idemp.
+  - by rewrite bv_quots_signed.
+  - by rewrite bv_quots_signed.
+Qed.
+
+Lemma op_emod : op2_spec PrimInt.emod_int emod_op.
+Proof.
+  intros env w e1 e2 x y H1 H2.
+  pose proof (eval_binop env Bvsrem e1 e2 w x y H1 H2) as Hr.
+  pose proof (eval_cmp env Bvslt _ _ w _ _ Hr (eval_lit_Z env w 0)) as Hc1.
+  pose proof (eval_cmp env Bvslt _ _ w _ _ H2 (eval_lit_Z env w 0)) as Hc2.
+  pose proof (eval_binop env Bvsub _ _ w _ _ Hr H2) as Hsub.
+  pose proof (eval_binop env Bvadd _ _ w _ _ Hr H2) as Hadd.
+  eexists. split.
+  { exact (eval_ite_bv env _ _ _ _ w _ _ Hc1 (eval_ite_bv env _ _ _ _ w _ _ Hc2 Hsub Hadd) Hr). }
+  rewrite emod_rem. simpl.
+  rewrite bv_rems_signed, rem_signed_exact, signed_zero.
+  destruct (Z.ltb (Z.rem _ _) 0), (Z.ltb (bv_signed y) 0).
+  - apply bv_signed_of_wrap. rewrite bv_sub_unsigned, bv_rems_unsigned.
+    by rewrite bv_wrap_sub_idemp_l, <- (bv_wrap_sub_idemp_r w _ (bv_signed y)), bv_wrap_signed.
+  - apply bv_signed_of_wrap. rewrite bv_add_unsigned, bv_rems_unsigned.
+    by rewrite bv_wrap_add_idemp_l, <- (bv_wrap_add_idemp_r w _ (bv_signed y)), bv_wrap_signed.
+  - by rewrite bv_rems_signed, rem_signed_exact.
+  - by rewrite bv_rems_signed, rem_signed_exact.
+Qed.
+
+(** *** Working widths *)
+
+(** A value no larger in magnitude than one that fits in [m] bits fits in [m + 1]. *)
+Lemma in_signed_range_abs_succ m k a :
+  (m ≤ k)%N → in_signed_range m a → ∀ q, Z.abs q ≤ Z.abs a → in_signed_range (k + 1) q.
+Proof.
+  intros Hle (Hm & Ha)%in_signed_range_bound q Hq.
+  unfold in_signed_range. rewrite bv_half_modulus_succ.
+  pose proof (bv_half_modulus_twice k ltac:(lia)).
+  pose proof (bv_half_modulus_le_mono m k Hle). lia.
+Qed.
+
+Lemma in_signed_range_rem m a b : in_signed_range m a → in_signed_range m (Z.rem a b).
+Proof. unfold in_signed_range. pose proof (rem_props a b). lia. Qed.
+
+Lemma width_tdiv_spec : width2_spec PrimInt.tdiv_int (λ m1 m2, N.max m1 m2 + 1)%N.
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  eapply in_signed_range_abs_succ; [| exact Ha | apply quot_abs_le]. lia.
+Qed.
+
+Lemma width_ediv_spec : width2_spec PrimInt.ediv_int (λ m1 m2, N.max m1 m2 + 1)%N.
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  eapply in_signed_range_abs_succ; [| exact Ha | apply ediv_abs_le]. lia.
+Qed.
+
+Lemma width_tmod_spec : width2_spec PrimInt.tmod_int (λ m1 m2, N.max m1 m2).
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  eapply in_signed_range_mono; [| apply in_signed_range_rem, Ha]. lia.
+Qed.
+
+Lemma width_emod_spec : width2_spec PrimInt.emod_int (λ m1 m2, N.max m1 m2).
+Proof.
+  intros m1 m2 a b. split; [lia |]. split; [lia |]. intros Ha Hb.
+  unfold PrimInt.emod_int.
+  destruct (Z.eq_dec b 0) as [-> | Hb0].
+  { rewrite Z.mod_0_r. eapply in_signed_range_mono; [| exact Ha]. lia. }
+  destruct (in_signed_range_bound m2 b Hb) as (Hm2 & Hbr).
+  pose proof (Z.mod_pos_bound a (Z.abs b) ltac:(lia)).
+  eapply (in_signed_range_mono m2); [lia |].
+  unfold in_signed_range. lia.
+Qed.
+
+(** *** The division primitives *)
+
+Definition gen_tdiv_int := gen_int2 PrimInt.tdiv_int tdiv_op (λ m1 m2, N.max m1 m2 + 1)%N false.
+Definition gen_tmod_int := gen_int2 PrimInt.tmod_int tmod_op (λ m1 m2, N.max m1 m2) false.
+Definition gen_ediv_int := gen_int2 PrimInt.ediv_int ediv_op (λ m1 m2, N.max m1 m2 + 1)%N false.
+Definition gen_emod_int := gen_int2 PrimInt.emod_int emod_op (λ m1 m2, N.max m1 m2) false.
+
+Theorem gen_tdiv_int_correct : implements tdiv_int_prim gen_tdiv_int.
+Proof. apply gen_int2_correct; [exact op_tdiv | exact width_tdiv_spec | done | done | done | sem_tac]. Qed.
+
+Theorem gen_tmod_int_correct : implements tmod_int_prim gen_tmod_int.
+Proof. apply gen_int2_correct; [exact op_tmod | exact width_tmod_spec | done | done | done | sem_tac]. Qed.
+
+Theorem gen_ediv_int_correct : implements ediv_int_prim gen_ediv_int.
+Proof. apply gen_int2_correct; [exact op_ediv | exact width_ediv_spec | done | done | done | sem_tac]. Qed.
+
+Theorem gen_emod_int_correct : implements emod_int_prim gen_emod_int.
+Proof. apply gen_int2_correct; [exact op_emod | exact width_emod_spec | done | done | done | sem_tac]. Qed.

@@ -1744,10 +1744,10 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
           )
     | "max_int" -> binary_primop (verified2 Extraction.SmtInt.gen_max_int builtin_max_int)
     | "min_int" -> binary_primop (verified2 Extraction.SmtInt.gen_min_int builtin_min_int)
-    | "tdiv_int" -> binary_primop builtin_tdiv_int
-    | "tmod_int" -> binary_primop builtin_tmod_int
-    | "ediv_int" -> binary_primop builtin_ediv_int
-    | "emod_int" -> binary_primop builtin_emod_int
+    | "tdiv_int" -> binary_primop (verified2 Extraction.SmtInt.gen_tdiv_int builtin_tdiv_int)
+    | "tmod_int" -> binary_primop (verified2 Extraction.SmtInt.gen_tmod_int builtin_tmod_int)
+    | "ediv_int" -> binary_primop (verified2 Extraction.SmtInt.gen_ediv_int builtin_ediv_int)
+    | "emod_int" -> binary_primop (verified2 Extraction.SmtInt.gen_emod_int builtin_emod_int)
     | "pow2" -> unary_primop builtin_pow2
     | "zeros" -> unary_primop builtin_zeros
     | "ones" -> unary_primop builtin_ones
