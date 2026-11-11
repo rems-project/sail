@@ -325,4 +325,33 @@ Section intro.
     - intros env Hs. inv_lists. eauto.
     - intros env vs v Ha. inv_lists. eauto.
   Qed.
+  Lemma implements4 t1 t2 t3 t4 :
+    p.(prim_args) = [t1; t2; t3; t4] →
+    (∀ cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4,
+       config_wf cfg →
+       subtyp ct1 t1 → subtyp ct2 t2 → subtyp ct3 t3 → subtyp ct4 t4 → subtyp rt p.(prim_ret) →
+       ∃ e cs, g cfg [ct1; ct2; ct3; ct4] rt [e1; e2; e3; e4] = Ok (e, cs) ∧
+         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) →
+                 has_sort env e2 (ctyp_sort cfg ct2) →
+                 has_sort env e3 (ctyp_sort cfg ct3) →
+                 has_sort env e4 (ctyp_sort cfg ct4) →
+                 result_wf cfg env rt e cs) ∧
+         (∀ env v1 v2 v3 v4 v,
+            arg_ok cfg env ct1 e1 v1 →
+            arg_ok cfg env ct2 e2 v2 →
+            arg_ok cfg env ct3 e3 v3 →
+            arg_ok cfg env ct4 e4 v4 →
+            p.(prim_sem) [v1; v2; v3; v4] = Some v →
+            valid rt v →
+            result_ok cfg env rt e cs v)) →
+    implements p g.
+  Proof.
+    intros Hargs H cfg cts rt es Hcfg Hcts Hrt Hlen. rewrite Hargs in Hcts.
+    destruct cts as [| ct1 [| ct2 [| ct3 [| ct4 [| ? ?]]]]]; inv_lists.
+    destruct es as [| e1 [| e2 [| e3 [| e4 [|]]]]]; simpl in Hlen; try discriminate.
+    destruct (H cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4) as (e & cs & Hg & Hwf & Hok); [done.. |].
+    exists e, cs. split; [done |]. split.
+    - intros env Hs. inv_lists. eauto.
+    - intros env vs v Ha. inv_lists. eauto.
+  Qed.
 End intro.

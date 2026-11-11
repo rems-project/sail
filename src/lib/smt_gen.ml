@@ -824,6 +824,16 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
       (fun args ret_ctyp -> match args with [v1; v2] -> fallback v1 v2 ret_ctyp | _ -> verified_arity ())
       [v1; v2] ret_ctyp
 
+  let verified3 gen fallback v1 v2 v3 ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v1; v2; v3] -> fallback v1 v2 v3 ret_ctyp | _ -> verified_arity ())
+      [v1; v2; v3] ret_ctyp
+
+  let verified4 gen fallback v1 v2 v3 v4 ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v1; v2; v3; v4] -> fallback v1 v2 v3 v4 ret_ctyp | _ -> verified_arity ())
+      [v1; v2; v3; v4] ret_ctyp
+
   let int_comparison fn big_int_fn v1 v2 =
     let* sv1 = smt_cval v1 in
     let* sv2 = smt_cval v2 in
@@ -1373,7 +1383,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         return (Extract (top - Z.to_int i, top - Z.to_int j, n, vec))
     | _ -> builtin_type_error "vector_subrange_inc" [vec; i; j] (Some ret_ctyp)
 
-  let builtin_vector_update vec i x ret_ctyp =
+  let builtin_vector_update_unverified vec i x ret_ctyp =
     match (cval_ctyp vec, cval_ctyp i, cval_ctyp x, ret_ctyp) with
     | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 > Z.to_int i && Z.to_int i > 0 ->
         assert (n = m);
@@ -1428,6 +1438,9 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         let* x = smt_cval x in
         return (Fn ("vupdate", [vec; i; x]))
     | _ -> builtin_type_error "vector_update" [vec; i; x] (Some ret_ctyp)
+
+  let builtin_vector_update vec i x ret_ctyp =
+    verified3 Extraction.SmtIndex.gen_vector_update builtin_vector_update_unverified vec i x ret_ctyp
 
   let builtin_vector_update_inc vec i x ret_ctyp =
     match (cval_ctyp vec, cval_ctyp i, cval_ctyp x, ret_ctyp) with
@@ -1828,8 +1841,8 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "sign_extend" -> binary_primop (verified2 Extraction.SmtExtend.gen_sign_extend builtin_sign_extend)
     | "sail_signed" -> unary_primop builtin_signed
     | "sail_unsigned" -> unary_primop builtin_unsigned
-    | "slice" -> ternary_primop builtin_slice
-    | "slice_inc" -> ternary_primop builtin_slice_inc
+    | "slice" -> ternary_primop (verified3 Extraction.SmtIndex.gen_slice builtin_slice)
+    | "slice_inc" -> ternary_primop (verified3 Extraction.SmtIndex.gen_slice_inc builtin_slice_inc)
     | "add_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits (builtin_arith_bits "bvadd"))
     | "add_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits_int (builtin_arith_bits_int "bvadd"))
     | "sub_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits (builtin_arith_bits "bvsub"))
@@ -1852,28 +1865,38 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "or_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_or_bits (builtin_bitwise "bvor"))
     | "xor_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_xor_bits (builtin_bitwise "bvxor"))
     | "vector_init" -> binary_primop builtin_vector_init
-    | "bitvector_access" -> binary_primop builtin_vector_access
-    | "bitvector_access_inc" -> binary_primop builtin_vector_access_inc
-    | "vector_access" -> binary_primop builtin_vector_access
-    | "vector_access_inc" -> binary_primop builtin_vector_access_inc
-    | "vector_subrange" -> ternary_primop builtin_vector_subrange
-    | "vector_subrange_inc" -> ternary_primop builtin_vector_subrange_inc
+    | "bitvector_access" -> binary_primop (verified2 Extraction.SmtIndex.gen_vector_access builtin_vector_access)
+    | "bitvector_access_inc" ->
+        binary_primop (verified2 Extraction.SmtIndex.gen_vector_access_inc builtin_vector_access_inc)
+    | "vector_access" -> binary_primop (verified2 Extraction.SmtIndex.gen_vector_access builtin_vector_access)
+    | "vector_access_inc" ->
+        binary_primop (verified2 Extraction.SmtIndex.gen_vector_access_inc builtin_vector_access_inc)
+    | "vector_subrange" -> ternary_primop (verified3 Extraction.SmtIndex.gen_vector_subrange builtin_vector_subrange)
+    | "vector_subrange_inc" ->
+        ternary_primop (verified3 Extraction.SmtIndex.gen_vector_subrange_inc builtin_vector_subrange_inc)
     | "vector_update" -> ternary_primop builtin_vector_update
-    | "vector_update_inc" -> ternary_primop builtin_vector_update_inc
+    | "vector_update_inc" ->
+        ternary_primop (verified3 Extraction.SmtIndex.gen_vector_update_inc builtin_vector_update_inc)
     | "vector_update_subrange" ->
         Some
           (fun args ret_ctyp ->
-            match args with [v1; v2; v3; v4] -> builtin_vector_update_subrange v1 v2 v3 v4 ret_ctyp | _ -> arity_error
+            match args with
+            | [v1; v2; v3; v4] ->
+                verified4 Extraction.SmtIndex.gen_vector_update_subrange builtin_vector_update_subrange v1 v2 v3 v4
+                  ret_ctyp
+            | _ -> arity_error
           )
     | "vector_update_subrange_inc" ->
         Some
           (fun args ret_ctyp ->
             match args with
-            | [v1; v2; v3; v4] -> builtin_vector_update_subrange_inc v1 v2 v3 v4 ret_ctyp
+            | [v1; v2; v3; v4] ->
+                verified4 Extraction.SmtIndex.gen_vector_update_subrange_inc builtin_vector_update_subrange_inc v1 v2 v3
+                  v4 ret_ctyp
             | _ -> arity_error
           )
     | "length" -> unary_primop (verified1 Extraction.SmtBits.gen_length builtin_length)
-    | "replicate_bits" -> binary_primop builtin_replicate_bits
+    | "replicate_bits" -> binary_primop (verified2 Extraction.SmtIndex.gen_replicate_bits builtin_replicate_bits)
     | "count_leading_zeros" -> unary_primop builtin_count_leading_zeros
     | "count_trailing_zeros" -> unary_primop builtin_count_trailing_zeros
     | "eq_real" -> binary_primop (binary_smt "=")

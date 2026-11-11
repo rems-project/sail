@@ -55,6 +55,7 @@ SmtView
 SmtBits
 SmtExtend
 SmtShift
+SmtIndex
 Specif
 String0
 TransferBitvectorInterval
