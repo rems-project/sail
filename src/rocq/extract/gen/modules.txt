@@ -51,6 +51,8 @@ SmtGen
 SmtPrims
 SmtResize
 SmtInt
+SmtView
+SmtBits
 Specif
 String0
 TransferBitvectorInterval

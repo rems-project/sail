@@ -33,6 +33,7 @@
   Smt.SmtResize
   Smt.SmtInt
   Smt.SmtView
+  Smt.SmtBits
   Smt.SmtPrims
   Semantics
   Tactics

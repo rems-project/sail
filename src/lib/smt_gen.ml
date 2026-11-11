@@ -1081,7 +1081,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         return (Fn ("Bits", [Fn ("len", [smt1]); Fn (op, [Fn ("contents", [smt1]); smt2])]))
     | _ -> builtin_type_error ("arith_bits_int " ^ op) [v1; v2] (Some ret_ctyp)
 
-  let builtin_eq_bits v1 v2 =
+  let builtin_eq_bits_unverified v1 v2 =
     match (cval_ctyp v1, cval_ctyp v2) with
     | CT_fbits n, CT_fbits m ->
         let o = max n m in
@@ -1114,9 +1114,16 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         return (Fn ("=", [smt1; smt2]))
     | _ -> builtin_type_error "eq_bits" [v1; v2] None
 
+  let builtin_eq_bits v1 v2 =
+    verified2 Extraction.SmtBits.gen_eq_bits (fun v1 v2 _ -> builtin_eq_bits_unverified v1 v2) v1 v2 CT_bool
+
   let builtin_neq_bits v1 v2 =
-    let* t = builtin_eq_bits v1 v2 in
-    return (Fn ("not", [t]))
+    verified2 Extraction.SmtBits.gen_neq_bits
+      (fun v1 v2 _ ->
+        let* t = builtin_eq_bits_unverified v1 v2 in
+        return (Fn ("not", [t]))
+      )
+      v1 v2 CT_bool
 
   let builtin_append v1 v2 ret_ctyp =
     match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
@@ -1719,7 +1726,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     Some (fun args ret_ctyp -> match args with [v1; v2; v3] -> f v1 v2 v3 ret_ctyp | _ -> arity_error)
 
   let builtin ?(allow_io = true) ?(undefined = Undefined_disable) = function
-    | "eq_bit" -> binary_primop (binary_smt "=")
+    | "eq_bit" -> binary_primop (verified2 Extraction.SmtBits.gen_eq_bits (binary_smt "="))
     | "eq_bool" ->
         verified_builtin Extraction.SmtPrims.gen_eq_bool (fun args ret_ctyp ->
             match args with [v1; v2] -> binary_smt "=" v1 v2 ret_ctyp | _ -> arity_error
@@ -1769,15 +1776,15 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "sail_unsigned" -> unary_primop builtin_unsigned
     | "slice" -> ternary_primop builtin_slice
     | "slice_inc" -> ternary_primop builtin_slice_inc
-    | "add_bits" -> binary_primop (builtin_arith_bits "bvadd")
-    | "add_bits_int" -> binary_primop (builtin_arith_bits_int "bvadd")
-    | "sub_bits" -> binary_primop (builtin_arith_bits "bvsub")
-    | "sub_bits_int" -> binary_primop (builtin_arith_bits_int "bvsub")
+    | "add_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits (builtin_arith_bits "bvadd"))
+    | "add_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits_int (builtin_arith_bits_int "bvadd"))
+    | "sub_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits (builtin_arith_bits "bvsub"))
+    | "sub_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits_int (builtin_arith_bits_int "bvsub"))
     | "append" -> binary_primop builtin_append
     | "get_slice_int" -> ternary_primop builtin_get_slice_int
     | "eq_bits" -> binary_primop_simple builtin_eq_bits
     | "neq_bits" -> binary_primop_simple builtin_neq_bits
-    | "not_bits" -> unary_primop builtin_not_bits
+    | "not_bits" -> unary_primop (verified1 Extraction.SmtBits.gen_not_bits builtin_not_bits)
     | "sail_truncate" -> binary_primop builtin_sail_truncate
     | "sail_truncateLSB" -> binary_primop builtin_sail_truncateLSB
     | "shiftl" -> binary_primop (builtin_shift "bvshl")
@@ -1785,9 +1792,9 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "arith_shiftr" -> binary_primop (builtin_shift "bvashr")
     | "shift_bits_left" -> binary_primop (builtin_shift_by_bits "bvshl")
     | "shift_bits_right" -> binary_primop (builtin_shift_by_bits "bvlshr")
-    | "and_bits" -> binary_primop (builtin_bitwise "bvand")
-    | "or_bits" -> binary_primop (builtin_bitwise "bvor")
-    | "xor_bits" -> binary_primop (builtin_bitwise "bvxor")
+    | "and_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_and_bits (builtin_bitwise "bvand"))
+    | "or_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_or_bits (builtin_bitwise "bvor"))
+    | "xor_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_xor_bits (builtin_bitwise "bvxor"))
     | "vector_init" -> binary_primop builtin_vector_init
     | "bitvector_access" -> binary_primop builtin_vector_access
     | "bitvector_access_inc" -> binary_primop builtin_vector_access_inc
@@ -1809,7 +1816,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
             | [v1; v2; v3; v4] -> builtin_vector_update_subrange_inc v1 v2 v3 v4 ret_ctyp
             | _ -> arity_error
           )
-    | "length" -> unary_primop builtin_length
+    | "length" -> unary_primop (verified1 Extraction.SmtBits.gen_length builtin_length)
     | "replicate_bits" -> binary_primop builtin_replicate_bits
     | "count_leading_zeros" -> unary_primop builtin_count_leading_zeros
     | "count_trailing_zeros" -> unary_primop builtin_count_trailing_zeros
