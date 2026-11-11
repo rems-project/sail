@@ -71,3 +71,20 @@ val gen_tmod_int : generator
 val gen_ediv_int : generator
 
 val gen_emod_int : generator
+
+val clamp :
+  Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> Big_int_Z.big_int -> exp
+
+val shl_core :
+  Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp -> Big_int_Z.big_int
+  -> exp
+
+val shr_core : Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp -> exp
+
+val gen_shl_int : generator
+
+val gen_shr_int : generator
+
+val pow2_body : Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp
+
+val gen_pow2 : generator

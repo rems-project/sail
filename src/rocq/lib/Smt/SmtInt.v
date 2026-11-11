@@ -1107,3 +1107,439 @@ Proof. apply gen_int2_correct; [exact op_ediv | exact width_ediv_spec | done | d
 
 Theorem gen_emod_int_correct : implements emod_int_prim gen_emod_int.
 Proof. apply gen_int2_correct; [exact op_emod | exact width_emod_spec | done | done | done | sem_tac]. Qed.
+
+(** ** Shifts and powers of two
+
+No working width can hold every result of a left shift, so the shift
+amount is clamped. For [shl_int x s] into a type of width [n], shifting by
+[s > n] gives a result that fits only when [x = 0], as does shifting by
+[n], so clamping [s] to [n] gives a value that fits exactly when the real
+result fits, and is equal to it when it does. For [shr_int], clamping the
+amount to the width of [x] does not change the result. *)
+
+(** *** Clamping a shift amount *)
+
+(** [clamp m e B K] is [min(e, B)] at width [K], where [e] has width [m],
+    whenever [e] is non-negative. *)
+Definition clamp (m : N) (e : exp) (B : Z) (K : N) : exp :=
+  let J := N.max m (signed_width B) in
+  Ite (Cmp Bvsle (lit J B) (cast_int m J e)) (lit K B) (cast_int m K e).
+
+Lemma lit_unsigned_range n z : in_signed_range n z → 0 ≤ z → bv_unsigned (Z_to_bv n z) = z.
+Proof.
+  intros (Hn & Hz)%in_signed_range_bound H0. apply lit_unsigned.
+  pose proof (bv_half_modulus_twice n Hn). lia.
+Qed.
+
+Lemma eval_clamp env m e (s : bv m) B K :
+  eval env e = Some (Bv m s) →
+  in_signed_range K B → 0 ≤ B →
+  ∃ z : bv K, eval env (clamp m e B K) = Some (Bv K z) ∧
+    (0 ≤ bv_signed s → bv_unsigned z = Z.min (bv_signed s) B).
+Proof.
+  intros He HB HB0. unfold clamp. set (J := N.max m (signed_width B)).
+  destruct (decide (m = 0%N)) as [-> | Hm].
+  - (* A zero-width amount is 0 *)
+    destruct (eval_cast_int env 0 J e s He) as (s' & Hs' & Hss').
+    destruct (eval_cast_int env 0 K e s He) as (s'' & Hs'' & Hss'').
+    pose proof (eval_cmp env Bvsle _ _ J _ _ (eval_lit_Z env J B) Hs') as Hc.
+    eexists. split; [exact (eval_ite_bv env _ _ _ _ K _ _ Hc (eval_lit_Z env K B) Hs'') |].
+    intros _. rewrite bv_signed_N_0 in *. simpl.
+    rewrite Hss', bv_swrap_0, lit_signed by (eapply in_signed_range_mono; [| apply signed_width_in_range]; lia).
+    destruct (Z.leb_spec B 0).
+    + assert (B = 0) as -> by lia. by rewrite unsigned_zero.
+    + rewrite <- bv_wrap_signed, Hss'', bv_swrap_0, bv_wrap_0. lia.
+  - destruct (eval_cast_int_range env m J e s He) as (s' & Hs' & Hss');
+      [eapply in_signed_range_mono; [| by apply in_signed_range_signed]; lia |].
+    pose proof (eval_cmp env Bvsle _ _ J _ _ (eval_lit_Z env J B) Hs') as Hc.
+    destruct (eval_cast_int env m K e s He) as (s'' & Hs'' & Hss'').
+    eexists. split; [exact (eval_ite_bv env _ _ _ _ K _ _ Hc (eval_lit_Z env K B) Hs'') |].
+    intros Hs0. simpl.
+    rewrite Hss', lit_signed by (eapply in_signed_range_mono; [| apply signed_width_in_range]; lia).
+    destruct (Z.leb_spec B (bv_signed s)).
+    + rewrite Z.min_r by lia. by apply lit_unsigned_range.
+    + rewrite Z.min_l by lia.
+      assert (Hr : in_signed_range K (bv_signed s)).
+      { destruct (in_signed_range_bound K B HB) as (HK & HBr). unfold in_signed_range. lia. }
+      rewrite <- bv_wrap_signed, Hss'', bv_swrap_small by apply Hr.
+      apply bv_wrap_small. destruct (in_signed_range_bound K _ Hr) as (HK & Hr').
+      pose proof (bv_half_modulus_twice K HK). lia.
+Qed.
+
+(** *** Left shifts *)
+
+Definition shl_core (m1 : N) (e1 : exp) (m2 : N) (e2 : exp) (n : N) : exp :=
+  let K := (m1 + n + 1)%N in
+  Binop Bvshl (cast_int m1 K e1) (clamp m2 e2 (Z.of_N n) K).
+
+Lemma half_modulus_shl m1 n : bv_half_modulus (m1 + n + 1) = bv_modulus m1 * 2 ^ Z.of_N n.
+Proof.
+  unfold bv_half_modulus, bv_modulus.
+  replace (Z.of_N (m1 + n + 1)) with (Z.of_N m1 + Z.of_N n + 1) by lia.
+  rewrite !Z.pow_add_r, Z.pow_1_r, Z.div_mul by lia. lia.
+Qed.
+
+Lemma eval_shl_core env m1 e1 (x : bv m1) m2 e2 (s : bv m2) n :
+  eval env e1 = Some (Bv m1 x) →
+  eval env e2 = Some (Bv m2 s) →
+  ∃ y : bv (m1 + n + 1), eval env (shl_core m1 e1 m2 e2 n) = Some (Bv _ y) ∧
+    (0 ≤ bv_signed s → bv_signed y = bv_signed x * 2 ^ Z.min (bv_signed s) (Z.of_N n)).
+Proof.
+  intros H1 H2. unfold shl_core. set (K := (m1 + n + 1)%N).
+  assert (HnK : in_signed_range K (Z.of_N n)).
+  { unfold in_signed_range. subst K. rewrite half_modulus_shl.
+    pose proof (Z.pow_gt_lin_r 2 (Z.of_N n) ltac:(lia) ltac:(lia)).
+    assert (1 ≤ bv_modulus m1) by (unfold bv_modulus; pose proof (Z.pow_pos_nonneg 2 (Z.of_N m1)); lia). nia. }
+  destruct (eval_clamp env m2 e2 s (Z.of_N n) K H2 HnK ltac:(lia)) as (c & Hc & Hcv).
+  destruct (eval_cast_int env m1 K e1 x H1) as (x' & Hx' & Hsx').
+  eexists. split; [exact (eval_binop env Bvshl _ _ K _ _ Hx' Hc) |].
+  intros Hs0. specialize (Hcv Hs0). simpl. rewrite bv_shiftl_signed, Hcv.
+  set (k := Z.min (bv_signed s) (Z.of_N n)).
+  assert (Hk : 0 ≤ k ≤ Z.of_N n) by lia.
+  (* The signed value of x fits in K bits, so the cast preserves it *)
+  assert (Hsx : bv_signed x' = bv_signed x).
+  { rewrite Hsx'. destruct (decide (m1 = 0%N)) as [-> | Hm1].
+    - by rewrite bv_signed_N_0, bv_swrap_0.
+    - apply bv_swrap_small. pose proof (bv_signed_in_range m1 x Hm1).
+      pose proof (bv_half_modulus_le_mono m1 K ltac:(lia)). lia. }
+  (* The result is in range at width K *)
+  assert (Hr : - bv_half_modulus K ≤ bv_signed x * 2 ^ k < bv_half_modulus K).
+  { subst K. rewrite half_modulus_shl.
+    assert (2 ^ k ≤ 2 ^ Z.of_N n) by (apply Z.pow_le_mono_r; lia).
+    assert (0 < 2 ^ k) by (apply Z.pow_pos_nonneg; lia).
+    destruct (decide (m1 = 0%N)) as [-> | Hm1].
+    - rewrite bv_signed_N_0, bv_modulus_0. lia.
+    - pose proof (bv_signed_in_range m1 x Hm1). pose proof (bv_half_modulus_twice m1 Hm1). nia. }
+  rewrite Z.shiftl_mul_pow2 by lia.
+  rewrite <- (bv_swrap_small K (bv_signed x * 2 ^ k)) by exact Hr.
+  apply bv_swrap_congr. rewrite <- Hsx.
+  by rewrite <- (bv_wrap_mul_idemp_l K (bv_signed x')), bv_wrap_signed.
+Qed.
+
+(** *** Right shifts *)
+
+Definition shr_core (m1 : N) (e1 : exp) (m2 : N) (e2 : exp) : exp :=
+  let K := (m1 + 1)%N in
+  Binop Bvashr (cast_int m1 K e1) (clamp m2 e2 (Z.of_N m1) K).
+
+(** Shifting right by at least the width gives 0 or -1. *)
+Lemma shiftr_clamp m x s :
+  in_signed_range m x → 0 ≤ s → Z.shiftr x s = Z.shiftr x (Z.min s (Z.of_N m)).
+Proof.
+  intros (Hm & Hx)%in_signed_range_bound Hs.
+  rewrite !Z.shiftr_div_pow2 by lia.
+  destruct (Z.le_ge_cases s (Z.of_N m)) as [Hle | Hge]; [by rewrite Z.min_l |].
+  rewrite Z.min_r by lia.
+  rewrite bv_half_modulus_pow in Hx by done.
+  assert (2 ^ Z.of_N m = 2 * 2 ^ (Z.of_N m - 1)) by (rewrite <- Z.pow_succ_r by lia; f_equal; lia).
+  assert (2 ^ Z.of_N m ≤ 2 ^ s) by (apply Z.pow_le_mono_r; lia).
+  destruct (Z.le_gt_cases 0 x).
+  - rewrite !Z.div_small; lia.
+  - rewrite <- (Z.div_unique x (2 ^ s) (-1) (x + 2 ^ s)) by lia.
+    rewrite <- (Z.div_unique x (2 ^ Z.of_N m) (-1) (x + 2 ^ Z.of_N m)) by lia. done.
+Qed.
+
+Lemma shiftr_range m x c : in_signed_range m x → 0 ≤ c → in_signed_range m (Z.shiftr x c).
+Proof.
+  intros (Hm & Hx)%in_signed_range_bound Hc. unfold in_signed_range.
+  rewrite Z.shiftr_div_pow2 by done.
+  assert (0 < 2 ^ c) by (apply Z.pow_pos_nonneg; lia).
+  pose proof (Z.div_mod x (2 ^ c) ltac:(lia)). pose proof (Z.mod_pos_bound x (2 ^ c) ltac:(lia)).
+  nia.
+Qed.
+
+Lemma eval_shr_core env m1 e1 (x : bv m1) m2 e2 (s : bv m2) :
+  eval env e1 = Some (Bv m1 x) →
+  eval env e2 = Some (Bv m2 s) →
+  ∃ y : bv (m1 + 1), eval env (shr_core m1 e1 m2 e2) = Some (Bv _ y) ∧
+    (0 ≤ bv_signed s → bv_signed y = Z.shiftr (bv_signed x) (bv_signed s)).
+Proof.
+  intros H1 H2. unfold shr_core. set (K := (m1 + 1)%N).
+  assert (HnK : in_signed_range K (Z.of_N m1)).
+  { unfold in_signed_range. subst K. rewrite bv_half_modulus_succ. unfold bv_modulus.
+    pose proof (Z.pow_gt_lin_r 2 (Z.of_N m1) ltac:(lia) ltac:(lia)). lia. }
+  destruct (eval_clamp env m2 e2 s (Z.of_N m1) K H2 HnK ltac:(lia)) as (c & Hc & Hcv).
+  destruct (eval_cast_int env m1 K e1 x H1) as (x' & Hx' & Hsx').
+  eexists. split; [exact (eval_binop env Bvashr _ _ K _ _ Hx' Hc) |].
+  intros Hs0. specialize (Hcv Hs0). simpl. rewrite bv_ashiftr_signed, Hcv.
+  destruct (decide (m1 = 0%N)) as [-> | Hm1].
+  { rewrite Hsx', !bv_signed_N_0, bv_swrap_0, !Z.shiftr_0_l. apply bv_swrap_0. }
+  pose proof (in_signed_range_signed m1 x Hm1) as Hxr.
+  assert (Hsx : bv_signed x' = bv_signed x).
+  { rewrite Hsx'. apply bv_swrap_small. eapply in_signed_range_mono; [| exact Hxr]. lia. }
+  rewrite Hsx, <- shiftr_clamp by done.
+  apply bv_swrap_small. eapply (in_signed_range_mono m1); [subst K; lia | apply shiftr_range; [done | lia]].
+Qed.
+
+(** *** Generators *)
+
+Lemma result_ok_transfer cfg env rt e cs a b :
+  result_ok cfg env rt e cs a → ¬ fits cfg rt a → ¬ fits cfg rt b → result_ok cfg env rt e cs b.
+Proof.
+  intros (Hwf & Hs & _) Ha Hb. split; [done |]. split.
+  - intros Hp. destruct (Hs Hp) as (s & _ & Hr). exfalso. by eapply Ha, repr_fits.
+  - intros Hf. contradiction.
+Qed.
+
+Lemma big_not_in_range n a c : a ≠ 0 → Z.of_N n ≤ c → ¬ in_signed_range n (a * 2 ^ c).
+Proof.
+  intros Ha Hc (Hn & Hr)%in_signed_range_bound.
+  rewrite bv_half_modulus_pow in Hr by done.
+  assert (2 * 2 ^ (Z.of_N n - 1) ≤ 2 ^ c) by (rewrite <- Z.pow_succ_r by lia; apply Z.pow_le_mono_r; lia).
+  assert (0 < 2 ^ (Z.of_N n - 1)) by (apply Z.pow_pos_nonneg; lia).
+  destruct (Z_lt_le_dec a 0); nia.
+Qed.
+
+Lemma may_overflow_int_lint cfg ct n : int_width cfg ct = Some n → may_overflow ct = true → ct = CT_lint.
+Proof. destruct ct; simpl; congruence. Qed.
+
+(** The result of a clamped left shift, whose value is [i * 2 ^ min c n],
+    correctly implements the shift [i * 2 ^ c]. *)
+Lemma shl_result cfg env rt K e' e cs n i c (y : bv K) :
+  config_wf cfg →
+  subtyp rt ST_int →
+  int_width cfg rt = Some n →
+  K ≠ 0%N →
+  resize cfg (CT_fint K) rt e' = Ok (e, cs) →
+  eval env e' = Some (Bv K y) →
+  0 ≤ c →
+  bv_signed y = i * 2 ^ Z.min c (Z.of_N n) →
+  valid rt (V_int (i * 2 ^ c)) →
+  result_ok cfg env rt e cs (V_int (i * 2 ^ c)).
+Proof.
+  intros Hcfg Hrt Hn HK Hg He Hc Hy Hv.
+  assert (Hy_ok : arg_ok cfg env (CT_fint K) e' (V_int (bv_signed y))).
+  { eapply fint_arg_ok; [exact He | done | by apply in_signed_range_signed]. }
+  destruct (decide (c ≤ Z.of_N n ∨ i = 0)) as [Hsmall | Hbig].
+  - assert (bv_signed y = i * 2 ^ c) as Heq.
+    { rewrite Hy. destruct Hsmall as [Hle | ->]; [by rewrite Z.min_l | lia]. }
+    rewrite <- Heq in Hv |- *.
+    by eapply (resize_ok cfg env (CT_fint K) rt ST_int).
+  - assert (Hnf : ∀ c', Z.of_N n ≤ c' → ¬ fits cfg rt (V_int (i * 2 ^ c'))).
+    { intros c' Hc' Hf. eapply big_not_in_range; [| exact Hc' | eapply int_fits_range; [exact Hn | exact Hf]]. lia. }
+    destruct (may_overflow rt) eqn:Ho.
+    + pose proof (may_overflow_int_lint cfg rt n Hn Ho) as ->.
+      eapply result_ok_transfer; [| | apply Hnf; lia].
+      * by eapply (resize_ok cfg env (CT_fint K) CT_lint ST_int).
+      * rewrite Hy, Z.min_r by lia. apply Hnf. lia.
+    + exfalso. eapply (big_not_in_range n i c); [lia | lia |].
+      by eapply int_valid_range.
+Qed.
+
+Definition gen_shl_int : generator := λ cfg cts rt es,
+  match cts, es with
+  | [ct1; ct2], [e1; e2] =>
+      match int_width cfg ct1, int_width cfg ct2, int_width cfg rt with
+      | Some m1, Some m2, Some n =>
+          match ct1, ct2 with
+          | CT_constant c1, CT_constant c2 =>
+              let r := Z.shiftl c1 c2 in resize cfg (CT_constant r) rt (lit (signed_width r) r)
+          | _, _ => resize cfg (CT_fint (m1 + n + 1)) rt (shl_core m1 e1 m2 e2 n)
+          end
+      | _, _, _ => fail "gen_shl_int"
+      end
+  | _, _ => fail "gen_shl_int"
+  end.
+
+Definition gen_shr_int : generator := λ cfg cts rt es,
+  match cts, es with
+  | [ct1; ct2], [e1; e2] =>
+      match int_width cfg ct1, int_width cfg ct2 with
+      | Some m1, Some m2 =>
+          match ct1, ct2 with
+          | CT_constant c1, CT_constant c2 =>
+              let r := Z.shiftr c1 c2 in resize cfg (CT_constant r) rt (lit (signed_width r) r)
+          | _, _ => resize cfg (CT_fint (m1 + 1)) rt (shr_core m1 e1 m2 e2)
+          end
+      | _, _ => fail "gen_shr_int"
+      end
+  | _, _ => fail "gen_shr_int"
+  end.
+
+Definition pow2_body (m1 : N) (e1 : exp) (n : N) : exp :=
+  Ite (Cmp Bvslt e1 (lit m1 0)) (lit (2 + n + 1) 0) (shl_core 2 (lit 2 1) m1 e1 n).
+
+Definition gen_pow2 : generator := λ cfg cts rt es,
+  match cts, es with
+  | [ct1], [e1] =>
+      match int_width cfg ct1, int_width cfg rt with
+      | Some m1, Some n =>
+          match ct1 with
+          | CT_constant c => let r := PrimInt.pow2 c in resize cfg (CT_constant r) rt (lit (signed_width r) r)
+          | _ => resize cfg (CT_fint (2 + n + 1)) rt (pow2_body m1 e1 n)
+          end
+      | _, _ => fail "gen_pow2"
+      end
+  | _, _ => fail "gen_pow2"
+  end.
+
+(** Constant folding, for any operation. *)
+Lemma fold_ok cfg env rt r e cs :
+  config_wf cfg → subtyp rt ST_int →
+  resize cfg (CT_constant r) rt (lit (signed_width r) r) = Ok (e, cs) →
+  valid rt (V_int r) →
+  result_ok cfg env rt e cs (V_int r).
+Proof.
+  intros Hcfg Hrt Hg Hv.
+  eapply (resize_ok cfg env (CT_constant r) rt ST_int); [done | done | done | exact Hg | | done].
+  apply const_arg_ok.
+Qed.
+
+Lemma fold_total cfg rt r :
+  subtyp rt ST_int →
+  ∃ e cs, resize cfg (CT_constant r) rt (lit (signed_width r) r) = Ok (e, cs) ∧
+    ∀ env, result_wf cfg env rt e cs.
+Proof.
+  intros Hrt. destruct (resize_total cfg (CT_constant r) rt ST_int (lit (signed_width r) r) I Hrt)
+    as (e & cs & Hg & Hwf).
+  exists e, cs. split; [done |]. intros env. apply Hwf. by eapply has_sort_Bv; [apply eval_lit_Z |].
+Qed.
+
+Lemma const_value cfg env c e v : arg_ok cfg env (CT_constant c) e v → v = V_int c.
+Proof. intros (s & _ & [[Hv _] Henc]). destruct v; simpl in *; try contradiction. by subst. Qed.
+
+Theorem gen_shl_int_correct_gen p :
+  p.(prim_args) = [ST_int; ST_int] → p.(prim_ret) = ST_int →
+  (∀ a b v, p.(prim_sem) [V_int a; V_int b] = Some v → 0 ≤ b ∧ v = V_int (Z.shiftl a b)) →
+  implements p gen_shl_int.
+Proof.
+  intros Hargs Hret Hsem.
+  eapply implements2; [exact Hargs |].
+  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+  destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
+  destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
+  destruct (subtyp_int_width cfg rt Hrt) as (n & Hn).
+  unfold gen_shl_int. rewrite Hm1, Hm2, Hn.
+  (* The general path *)
+  assert (Hgen :
+    ∃ e cs, resize cfg (CT_fint (m1 + n + 1)) rt (shl_core m1 e1 m2 e2 n) = Ok (e, cs) ∧
+      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
+              result_wf cfg env rt e cs) ∧
+      (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
+         p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
+  { destruct (resize_total cfg (CT_fint (m1 + n + 1)) rt ST_int (shl_core m1 e1 m2 e2 n) I Hrt)
+      as (e & cs & Hg & Hwf).
+    exists e, cs. split; [done |]. split.
+    - intros env Hs1 Hs2. apply Hwf.
+      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
+      destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (s & Hs).
+      destruct (eval_shl_core env m1 e1 x m2 e2 s n Hx Hs) as (y & Hy & _). by eexists.
+    - intros env v1 v2 v Ha1 Ha2 Hs Hv.
+      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & x & -> & Hx & Hsx & _).
+      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & s & -> & Hs' & Hss & _).
+      destruct (Hsem _ _ _ Hs) as (Hi2 & ->).
+      destruct (eval_shl_core env m1 e1 x m2 e2 s n Hx Hs') as (y & Hy & Hyv).
+      rewrite Z.shiftl_mul_pow2 in Hv |- * by done.
+      eapply (shl_result cfg env rt (m1 + n + 1)); [done | done | exact Hn | lia | exact Hg | exact Hy | done | | done].
+      rewrite Hyv by lia. by rewrite Hsx, Hss. }
+  destruct ct1, ct2; try discriminate; try exact Hgen.
+  (* Both constants: fold *)
+  destruct (fold_total cfg rt (Z.shiftl c c0) Hrt) as (e & cs & Hg & Hwf).
+  exists e, cs. split; [done |]. split; [intros env _ _; apply Hwf |].
+  intros env v1 v2 v Ha1 Ha2 Hs Hv.
+  rewrite (const_value _ _ _ _ _ Ha1), (const_value _ _ _ _ _ Ha2) in Hs.
+  destruct (Hsem _ _ _ Hs) as (_ & ->). by eapply fold_ok.
+Qed.
+
+Theorem gen_shr_int_correct_gen p :
+  p.(prim_args) = [ST_int; ST_int] → p.(prim_ret) = ST_int →
+  (∀ a b v, p.(prim_sem) [V_int a; V_int b] = Some v → 0 ≤ b ∧ v = V_int (Z.shiftr a b)) →
+  implements p gen_shr_int.
+Proof.
+  intros Hargs Hret Hsem.
+  eapply implements2; [exact Hargs |].
+  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+  destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
+  destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
+  unfold gen_shr_int. rewrite Hm1, Hm2.
+  assert (Hgen :
+    ∃ e cs, resize cfg (CT_fint (m1 + 1)) rt (shr_core m1 e1 m2 e2) = Ok (e, cs) ∧
+      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
+              result_wf cfg env rt e cs) ∧
+      (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
+         p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
+  { destruct (resize_total cfg (CT_fint (m1 + 1)) rt ST_int (shr_core m1 e1 m2 e2) I Hrt)
+      as (e & cs & Hg & Hwf).
+    exists e, cs. split; [done |]. split.
+    - intros env Hs1 Hs2. apply Hwf.
+      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
+      destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (s & Hs).
+      destruct (eval_shr_core env m1 e1 x m2 e2 s Hx Hs) as (y & Hy & _). by eexists.
+    - intros env v1 v2 v Ha1 Ha2 Hs Hv.
+      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & x & -> & Hx & Hsx & _).
+      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & s & -> & Hs' & Hss & _).
+      destruct (Hsem _ _ _ Hs) as (Hi2 & ->).
+      destruct (eval_shr_core env m1 e1 x m2 e2 s Hx Hs') as (y & Hy & Hyv).
+      eapply (resize_ok cfg env (CT_fint (m1 + 1)) rt ST_int); [done | done | done | exact Hg | | done].
+      eapply fint_arg_ok; [exact Hy | | ].
+      + rewrite Hyv by lia. by rewrite Hsx, Hss.
+      + rewrite <- Hsx, <- Hss, <- Hyv by lia. apply in_signed_range_signed. lia. }
+  destruct ct1, ct2; try discriminate; try exact Hgen.
+  destruct (fold_total cfg rt (Z.shiftr c c0) Hrt) as (e & cs & Hg & Hwf).
+  exists e, cs. split; [done |]. split; [intros env _ _; apply Hwf |].
+  intros env v1 v2 v Ha1 Ha2 Hs Hv.
+  rewrite (const_value _ _ _ _ _ Ha1), (const_value _ _ _ _ _ Ha2) in Hs.
+  destruct (Hsem _ _ _ Hs) as (_ & ->). by eapply fold_ok.
+Qed.
+
+Theorem gen_pow2_correct : implements pow2_prim gen_pow2.
+Proof.
+  eapply implements1; [reflexivity |].
+  intros cfg ct1 rt e1 Hcfg H1 Hrt.
+  destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
+  destruct (subtyp_int_width cfg rt Hrt) as (n & Hn).
+  unfold gen_pow2. rewrite Hm1, Hn.
+  (* The body evaluates to a bitvector, and to [2 ^ min x n] for non-negative [x] *)
+  assert (Hbody : ∀ env (x : bv m1), eval env e1 = Some (Bv m1 x) →
+    ∃ y : bv (2 + n + 1), eval env (pow2_body m1 e1 n) = Some (Bv _ y) ∧
+      bv_signed y = if bv_signed x <? 0 then 0 else 1 * 2 ^ Z.min (bv_signed x) (Z.of_N n)).
+  { intros env x Hx.
+    pose proof (eval_cmp env Bvslt e1 (lit m1 0) m1 x _ Hx (eval_lit_Z env m1 0)) as Hc.
+    destruct (eval_shl_core env 2 (lit 2 1) (Z_to_bv 2 1) m1 e1 x n (eval_lit_Z env 2 1) Hx)
+      as (y & Hy & Hyv).
+    eexists. split; [exact (eval_ite_bv env _ _ _ _ _ _ _ Hc (eval_lit_Z env _ 0) Hy) |].
+    simpl. rewrite signed_zero.
+    destruct (Z.ltb_spec (bv_signed x) 0); [by rewrite signed_zero |].
+    rewrite Hyv by lia. by vm_compute (bv_signed (Z_to_bv 2 1)). }
+  assert (Hgen :
+    ∃ e cs, resize cfg (CT_fint (2 + n + 1)) rt (pow2_body m1 e1 n) = Ok (e, cs) ∧
+      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
+      (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → prim_sem pow2_prim [v1] = Some v → valid rt v →
+         result_ok cfg env rt e cs v)).
+  { destruct (resize_total cfg (CT_fint (2 + n + 1)) rt ST_int (pow2_body m1 e1 n) I Hrt)
+      as (e & cs & Hg & Hwf).
+    exists e, cs. split; [done |]. split.
+    - intros env Hs. apply Hwf.
+      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs) as (x & Hx).
+      destruct (Hbody env x Hx) as (y & Hy & _). by eexists.
+    - intros env v1 v Ha Hs Hv.
+      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha) as (i & x & -> & Hx & Hsx & _).
+      simpl in Hs. injection Hs as <-. unfold PrimInt.pow2 in *.
+      destruct (Hbody env x Hx) as (y & Hy & Hyv). rewrite Hsx in Hyv.
+      destruct (Z.ltb_spec i 0) as [Hneg | Hnn].
+      + rewrite Z.pow_neg_r in Hv |- * by done.
+        eapply (resize_ok cfg env (CT_fint (2 + n + 1)) rt ST_int); [done | done | done | exact Hg | | done].
+        eapply fint_arg_ok; [exact Hy | done |]. rewrite <- Hyv. apply in_signed_range_signed. lia.
+      + replace (2 ^ i) with (1 * 2 ^ i) in Hv |- * by lia.
+        eapply (shl_result cfg env rt (2 + n + 1)); [done | done | exact Hn | lia | exact Hg | exact Hy | done | done | done]. }
+  destruct ct1; try discriminate; try exact Hgen.
+  destruct (fold_total cfg rt (PrimInt.pow2 c) Hrt) as (e & cs & Hg & Hwf).
+  exists e, cs. split; [done |]. split; [intros env _; apply Hwf |].
+  intros env v1 v Ha Hs Hv.
+  rewrite (const_value _ _ _ _ _ Ha) in Hs. simpl in Hs. injection Hs as <-. by eapply fold_ok.
+Qed.
+
+Ltac shift_sem_tac := intros ? ? ? H; simpl in H; unfold when in H; case_match; [| discriminate];
+  injection H as <-; split; [lia | done].
+
+Theorem gen_shl_int_correct : implements shl_int_prim gen_shl_int.
+Proof. apply gen_shl_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+
+Theorem gen_shl_mach_int_correct : implements shl_mach_int_prim gen_shl_int.
+Proof. apply gen_shl_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+
+Theorem gen_shr_int_correct : implements shr_int_prim gen_shr_int.
+Proof. apply gen_shr_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+
+Theorem gen_shr_mach_int_correct : implements shr_mach_int_prim gen_shr_int.
+Proof. apply gen_shr_int_correct_gen; [done | done | shift_sem_tac]. Qed.

@@ -305,3 +305,162 @@ let gen_ediv_int =
 
 let gen_emod_int =
   gen_int2 emod_int emod_op N.max false
+
+(** val clamp :
+    Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> Big_int_Z.big_int -> exp **)
+
+let clamp m e b k =
+  let j = N.max m (signed_width b) in
+  Ite ((Cmp (Bvsle, (lit j b), (cast_int m j e))), (lit k b),
+  (cast_int m k e))
+
+(** val shl_core :
+    Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp -> Big_int_Z.big_int
+    -> exp **)
+
+let shl_core m1 e1 m2 e2 n =
+  let k = N.add (N.add m1 n) Big_int_Z.unit_big_int in
+  Binop (Bvshl, (cast_int m1 k e1), (clamp m2 e2 (Z.of_N n) k))
+
+(** val shr_core :
+    Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp -> exp **)
+
+let shr_core m1 e1 m2 e2 =
+  let k = N.add m1 Big_int_Z.unit_big_int in
+  Binop (Bvashr, (cast_int m1 k e1), (clamp m2 e2 (Z.of_N m1) k))
+
+(** val gen_shl_int : generator **)
+
+let gen_shl_int cfg cts rt es =
+  match cts with
+  | [] -> fail "gen_shl_int"
+  | ct1 :: l ->
+    (match l with
+     | [] -> fail "gen_shl_int"
+     | ct2 :: l0 ->
+       (match l0 with
+        | [] ->
+          (match es with
+           | [] -> fail "gen_shl_int"
+           | e1 :: l1 ->
+             (match l1 with
+              | [] -> fail "gen_shl_int"
+              | e2 :: l2 ->
+                (match l2 with
+                 | [] ->
+                   (match int_width cfg ct1 with
+                    | Some m1 ->
+                      (match int_width cfg ct2 with
+                       | Some m2 ->
+                         (match int_width cfg rt with
+                          | Some n ->
+                            (match ct1 with
+                             | CT_constant c1 ->
+                               (match ct2 with
+                                | CT_constant c2 ->
+                                  let r = Z.shiftl c1 c2 in
+                                  resize cfg (CT_constant r) rt
+                                    (lit (signed_width r) r)
+                                | _ ->
+                                  resize cfg (CT_fint
+                                    (N.add (N.add m1 n)
+                                      Big_int_Z.unit_big_int))
+                                    rt (shl_core m1 e1 m2 e2 n))
+                             | _ ->
+                               resize cfg (CT_fint
+                                 (N.add (N.add m1 n) Big_int_Z.unit_big_int))
+                                 rt (shl_core m1 e1 m2 e2 n))
+                          | None -> fail "gen_shl_int")
+                       | None -> fail "gen_shl_int")
+                    | None -> fail "gen_shl_int")
+                 | _ :: _ -> fail "gen_shl_int")))
+        | _ :: _ -> fail "gen_shl_int"))
+
+(** val gen_shr_int : generator **)
+
+let gen_shr_int cfg cts rt es =
+  match cts with
+  | [] -> fail "gen_shr_int"
+  | ct1 :: l ->
+    (match l with
+     | [] -> fail "gen_shr_int"
+     | ct2 :: l0 ->
+       (match l0 with
+        | [] ->
+          (match es with
+           | [] -> fail "gen_shr_int"
+           | e1 :: l1 ->
+             (match l1 with
+              | [] -> fail "gen_shr_int"
+              | e2 :: l2 ->
+                (match l2 with
+                 | [] ->
+                   (match int_width cfg ct1 with
+                    | Some m1 ->
+                      (match int_width cfg ct2 with
+                       | Some m2 ->
+                         (match ct1 with
+                          | CT_constant c1 ->
+                            (match ct2 with
+                             | CT_constant c2 ->
+                               let r = Z.shiftr c1 c2 in
+                               resize cfg (CT_constant r) rt
+                                 (lit (signed_width r) r)
+                             | _ ->
+                               resize cfg (CT_fint
+                                 (N.add m1 Big_int_Z.unit_big_int)) rt
+                                 (shr_core m1 e1 m2 e2))
+                          | _ ->
+                            resize cfg (CT_fint
+                              (N.add m1 Big_int_Z.unit_big_int)) rt
+                              (shr_core m1 e1 m2 e2))
+                       | None -> fail "gen_shr_int")
+                    | None -> fail "gen_shr_int")
+                 | _ :: _ -> fail "gen_shr_int")))
+        | _ :: _ -> fail "gen_shr_int"))
+
+(** val pow2_body : Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp **)
+
+let pow2_body m1 e1 n =
+  Ite ((Cmp (Bvslt, e1, (lit m1 Big_int_Z.zero_big_int))),
+    (lit
+      (N.add (N.add (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) n)
+        Big_int_Z.unit_big_int)
+      Big_int_Z.zero_big_int),
+    (shl_core (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+      (lit (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+        Big_int_Z.unit_big_int)
+      m1 e1 n))
+
+(** val gen_pow2 : generator **)
+
+let gen_pow2 cfg cts rt es =
+  match cts with
+  | [] -> fail "gen_pow2"
+  | ct1 :: l ->
+    (match l with
+     | [] ->
+       (match es with
+        | [] -> fail "gen_pow2"
+        | e1 :: l0 ->
+          (match l0 with
+           | [] ->
+             (match int_width cfg ct1 with
+              | Some m1 ->
+                (match int_width cfg rt with
+                 | Some n ->
+                   (match ct1 with
+                    | CT_constant c ->
+                      let r = pow2 c in
+                      resize cfg (CT_constant r) rt (lit (signed_width r) r)
+                    | _ ->
+                      resize cfg (CT_fint
+                        (N.add
+                          (N.add (Big_int_Z.mult_int_big_int 2
+                            Big_int_Z.unit_big_int) n)
+                          Big_int_Z.unit_big_int))
+                        rt (pow2_body m1 e1 n))
+                 | None -> fail "gen_pow2")
+              | None -> fail "gen_pow2")
+           | _ :: _ -> fail "gen_pow2"))
+     | _ :: _ -> fail "gen_pow2")

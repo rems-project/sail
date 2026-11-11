@@ -1748,7 +1748,19 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "tmod_int" -> binary_primop (verified2 Extraction.SmtInt.gen_tmod_int builtin_tmod_int)
     | "ediv_int" -> binary_primop (verified2 Extraction.SmtInt.gen_ediv_int builtin_ediv_int)
     | "emod_int" -> binary_primop (verified2 Extraction.SmtInt.gen_emod_int builtin_emod_int)
-    | "pow2" -> unary_primop builtin_pow2
+    | "pow2" -> unary_primop (verified1 Extraction.SmtInt.gen_pow2 builtin_pow2)
+    | ("shl_int" | "shl_mach_int") as name ->
+        binary_primop
+          (verified2 Extraction.SmtInt.gen_shl_int (fun v1 v2 ret_ctyp ->
+               builtin_type_error name [v1; v2] (Some ret_ctyp)
+           )
+          )
+    | ("shr_int" | "shr_mach_int") as name ->
+        binary_primop
+          (verified2 Extraction.SmtInt.gen_shr_int (fun v1 v2 ret_ctyp ->
+               builtin_type_error name [v1; v2] (Some ret_ctyp)
+           )
+          )
     | "zeros" -> unary_primop builtin_zeros
     | "ones" -> unary_primop builtin_ones
     | "zero_extend" -> binary_primop builtin_zero_extend
