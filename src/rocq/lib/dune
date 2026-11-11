@@ -35,6 +35,7 @@
   Smt.SmtView
   Smt.SmtBits
   Smt.SmtExtend
+  Smt.SmtShift
   Smt.SmtPrims
   Semantics
   Tactics

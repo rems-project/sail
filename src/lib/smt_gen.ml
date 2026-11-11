@@ -1841,11 +1841,13 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "not_bits" -> unary_primop (verified1 Extraction.SmtBits.gen_not_bits builtin_not_bits)
     | "sail_truncate" -> binary_primop (verified2 Extraction.SmtExtend.gen_truncate builtin_sail_truncate)
     | "sail_truncateLSB" -> binary_primop (verified2 Extraction.SmtExtend.gen_truncateLSB builtin_sail_truncateLSB)
-    | "shiftl" -> binary_primop (builtin_shift "bvshl")
-    | "shiftr" -> binary_primop (builtin_shift "bvlshr")
-    | "arith_shiftr" -> binary_primop (builtin_shift "bvashr")
-    | "shift_bits_left" -> binary_primop (builtin_shift_by_bits "bvshl")
-    | "shift_bits_right" -> binary_primop (builtin_shift_by_bits "bvlshr")
+    | "shiftl" -> binary_primop (verified2 Extraction.SmtShift.gen_shiftl (builtin_shift "bvshl"))
+    | "shiftr" -> binary_primop (verified2 Extraction.SmtShift.gen_shiftr (builtin_shift "bvlshr"))
+    | "arith_shiftr" -> binary_primop (verified2 Extraction.SmtShift.gen_arith_shiftr (builtin_shift "bvashr"))
+    | "shift_bits_left" ->
+        binary_primop (verified2 Extraction.SmtShift.gen_shift_bits_left (builtin_shift_by_bits "bvshl"))
+    | "shift_bits_right" ->
+        binary_primop (verified2 Extraction.SmtShift.gen_shift_bits_right (builtin_shift_by_bits "bvlshr"))
     | "and_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_and_bits (builtin_bitwise "bvand"))
     | "or_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_or_bits (builtin_bitwise "bvor"))
     | "xor_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_xor_bits (builtin_bitwise "bvxor"))
