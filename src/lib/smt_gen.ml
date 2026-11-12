@@ -1848,7 +1848,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "sub_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits (builtin_arith_bits "bvsub"))
     | "sub_bits_int" -> binary_primop (verified2 Extraction.SmtBits.gen_sub_bits_int (builtin_arith_bits_int "bvsub"))
     | "append" | "append_64" -> binary_primop (verified2 Extraction.SmtExtend.gen_append builtin_append)
-    | "get_slice_int" -> ternary_primop builtin_get_slice_int
+    | "get_slice_int" -> ternary_primop (verified3 Extraction.SmtConv.gen_get_slice_int builtin_get_slice_int)
     | "eq_bits" -> binary_primop_simple builtin_eq_bits
     | "neq_bits" -> binary_primop_simple builtin_neq_bits
     | "not_bits" -> unary_primop (verified1 Extraction.SmtBits.gen_not_bits builtin_not_bits)
@@ -1897,8 +1897,14 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
           )
     | "length" -> unary_primop (verified1 Extraction.SmtBits.gen_length builtin_length)
     | "replicate_bits" -> binary_primop (verified2 Extraction.SmtIndex.gen_replicate_bits builtin_replicate_bits)
-    | "count_leading_zeros" -> unary_primop builtin_count_leading_zeros
-    | "count_trailing_zeros" -> unary_primop builtin_count_trailing_zeros
+    | "count_leading_zeros" ->
+        unary_primop (verified1 Extraction.SmtConv.gen_count_leading_zeros builtin_count_leading_zeros)
+    | "count_trailing_zeros" ->
+        unary_primop (verified1 Extraction.SmtConv.gen_count_trailing_zeros builtin_count_trailing_zeros)
+    | "set_slice" ->
+        verified_builtin Extraction.SmtConv.gen_set_slice (fun args ret_ctyp ->
+            builtin_type_error "set_slice_bits" args (Some ret_ctyp)
+        )
     | "eq_real" -> binary_primop (binary_smt "=")
     | "neg_real" -> unary_primop (unary_smt "-")
     | "add_real" -> binary_primop (binary_smt "+")
