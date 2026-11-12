@@ -970,6 +970,7 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "count_leading_zeros" -> verified_only "count_leading_zeros" Extraction.SmtConv.gen_count_leading_zeros
     | "count_trailing_zeros" -> verified_only "count_trailing_zeros" Extraction.SmtConv.gen_count_trailing_zeros
     | "set_slice" -> verified_only "set_slice_bits" Extraction.SmtConv.gen_set_slice
+    | "set_slice_int" -> verified_only "set_slice_int" Extraction.SmtConv.gen_set_slice_int
     | "eq_real" -> binary_primop (binary_smt "=")
     | "neg_real" -> unary_primop (unary_smt "-")
     | "add_real" -> binary_primop (binary_smt "+")

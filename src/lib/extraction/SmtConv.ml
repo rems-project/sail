@@ -243,3 +243,89 @@ let gen_set_slice cfg cts rt es =
                                       | None -> fail "gen_set_slice")
                                    | _ :: _ -> fail "gen_set_slice"))))))
                  | _ :: _ -> fail "gen_set_slice")))))
+
+(** val ssi :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> Big_int_Z.big_int **)
+
+let ssi w m s u =
+  Z.coq_lor (Z.coq_land m (Z.lnot (Z.shiftl (Z.ones w) s))) (Z.shiftl u s)
+
+(** val clamp_hi : Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp **)
+
+let clamp_hi ks es l =
+  let m = N.max ks (signed_width l) in
+  let sc = cast_int ks m es in
+  Ite ((Cmp (Bvsle, sc, (lit m l))), sc, (lit m l))
+
+(** val ssi_body :
+    Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+    Big_int_Z.big_int -> Big_int_Z.big_int -> exp -> exp -> exp -> exp -> exp **)
+
+let ssi_body k l j km ks lx cx em es =
+  let m = N.max ks (signed_width (Z.of_N l)) in
+  let s' = clamp_hi ks es (Z.of_N l) in
+  let lJ = lit (required_width j) (Z.of_N j) in
+  let mk = sh_body Shl j lJ (ucast_int k j (mask k lx)) m s' in
+  let xs = sh_body Shl j lJ (ucast_int k j cx) m s' in
+  Binop (Bvor, (Binop (Bvand, (cast_int km j em), (Unop (Bvnot, mk)))), xs)
+
+(** val gen_set_slice_int : generator **)
+
+let gen_set_slice_int cfg cts rt es =
+  match cts with
+  | [] -> fail "gen_set_slice_int"
+  | _ :: l ->
+    (match l with
+     | [] -> fail "gen_set_slice_int"
+     | ct2 :: l0 ->
+       (match l0 with
+        | [] -> fail "gen_set_slice_int"
+        | ct3 :: l1 ->
+          (match l1 with
+           | [] -> fail "gen_set_slice_int"
+           | ct4 :: l2 ->
+             (match l2 with
+              | [] ->
+                (match es with
+                 | [] -> fail "gen_set_slice_int"
+                 | _ :: l3 ->
+                   (match l3 with
+                    | [] -> fail "gen_set_slice_int"
+                    | e2 :: l4 ->
+                      (match l4 with
+                       | [] -> fail "gen_set_slice_int"
+                       | e3 :: l5 ->
+                         (match l5 with
+                          | [] -> fail "gen_set_slice_int"
+                          | e4 :: l6 ->
+                            (match l6 with
+                             | [] ->
+                               (match int_width cfg ct2 with
+                                | Some km ->
+                                  (match int_width cfg ct3 with
+                                   | Some ks ->
+                                     (match bits_max cfg ct4 with
+                                      | Some k ->
+                                        (match int_width cfg rt with
+                                         | Some r ->
+                                           let l7 =
+                                             N.max (N.max km r)
+                                               Big_int_Z.unit_big_int
+                                           in
+                                           let j =
+                                             N.add (N.add l7 k)
+                                               Big_int_Z.unit_big_int
+                                           in
+                                           bind (view cfg ct4 k e4)
+                                             (fun vx ->
+                                             resize cfg (CT_fint j) rt
+                                               (ssi_body k l7 j km ks
+                                                 (Sbv_len vx) (Sbv_contents
+                                                 vx) e2 e3))
+                                         | None -> fail "gen_set_slice_int")
+                                      | None -> fail "gen_set_slice_int")
+                                   | None -> fail "gen_set_slice_int")
+                                | None -> fail "gen_set_slice_int")
+                             | _ :: _ -> fail "gen_set_slice_int")))))
+              | _ :: _ -> fail "gen_set_slice_int"))))

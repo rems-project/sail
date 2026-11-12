@@ -36,3 +36,15 @@ val set_body :
   -> exp
 
 val gen_set_slice : generator
+
+val ssi :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int
+
+val clamp_hi : Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp
+
+val ssi_body :
+  Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int ->
+  Big_int_Z.big_int -> Big_int_Z.big_int -> exp -> exp -> exp -> exp -> exp
+
+val gen_set_slice_int : generator

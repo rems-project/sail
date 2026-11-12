@@ -625,3 +625,299 @@ Proof.
     + rewrite Hzv, Hgu, Hlx, Hly, Hcx, Hcy, Hsa, N2Z.id by lia. done.
     + rewrite Hgn. lia.
 Qed.
+
+(** ** Setting a slice of an integer
+
+[set_slice_int(w, m, s, x)] replaces bits [s .. s + w - 1] of [m] by [x].
+The start [s] is unbounded, so the result can be arbitrarily wide. We
+clamp [s] to [L], at least the widths of [m] and of the result: for
+[s ≥ L] the result is representable exactly when [m] is and [x] is all
+copies of the sign of [m], and then it is [m]. So the result with the
+clamped start is representable in the same cases, and then equal, and it
+always fits in [J = L + K + 1] bits. *)
+
+Definition ssi (w m s u : Z) : Z := Z.lor (Z.land m (Z.lnot (Z.shiftl (Z.ones w) s))) (Z.shiftl u s).
+
+Lemma set_slice_int_ssi w m s (x : bvn) :
+  0 ≤ w → PrimBits.set_slice_int w m s x = ssi w m s (bvn_unsigned x).
+Proof.
+  intros Hw. unfold PrimBits.set_slice_int, ssi, PrimBits.uint.
+  rewrite Z.shiftl_1_l, <- Z.ones_equiv. done.
+Qed.
+
+Lemma testbit_ssi w m s u i :
+  0 ≤ w → 0 ≤ u < 2 ^ w → 0 ≤ i →
+  Z.testbit (ssi w m s u) i = if (s <=? i) && (i <? s + w) then Z.testbit u (i - s) else Z.testbit m i.
+Proof.
+  intros Hw Hu Hi. unfold ssi.
+  rewrite Z.lor_spec, Z.land_spec, Z.lnot_spec, !Z.shiftl_spec by lia.
+  assert (Hub : ∀ j, w ≤ j → Z.testbit u j = false).
+  { intros j Hj. rewrite <- (Z.mod_small u (2 ^ w)) by lia. apply Z.mod_pow2_bits_high. lia. }
+  destruct (Z.leb_spec s i); destruct (Z.ltb_spec i (s + w)); simpl.
+  - rewrite Z.testbit_ones by lia. replace ((0 <=? i - s) && (i - s <? w)) with true
+      by (symmetry; apply andb_true_iff; split; [apply Z.leb_le | apply Z.ltb_lt]; lia).
+    by rewrite andb_false_r.
+  - rewrite Z.testbit_ones by lia. replace ((0 <=? i - s) && (i - s <? w)) with false
+      by (symmetry; apply andb_false_iff; right; apply Z.ltb_ge; lia).
+    rewrite Hub by lia. by rewrite andb_true_r, orb_false_r.
+  - rewrite (Z.testbit_neg_r (Z.ones w)), (Z.testbit_neg_r u) by lia. by rewrite andb_true_r, orb_false_r.
+  - lia.
+Qed.
+
+(** The bits of an integer in the signed range of [n] at [n - 1] and above
+    are all its sign; conversely, if they are all equal, it is in range. *)
+Lemma signed_range_bits n z :
+  in_signed_range n z → ∀ i, Z.of_N n - 1 ≤ i → Z.testbit z i = (z <? 0).
+Proof.
+  intros Hr i Hi. destruct (in_signed_range_bound _ _ Hr) as (Hn & Hr').
+  rewrite bv_half_modulus_pow in Hr' by done.
+  set (k := Z.of_N n - 1) in *.
+  assert (Hk : 0 < 2 ^ k) by (apply Z.pow_pos_nonneg; lia).
+  pose proof (Z.div_mod z (2 ^ k) ltac:(lia)) as Hd. pose proof (Z.mod_pos_bound z (2 ^ k) Hk).
+  replace i with ((i - k) + k) by lia.
+  rewrite <- Z.shiftr_spec, Z.shiftr_div_pow2 by lia.
+  destruct (Z.ltb_spec z 0).
+  - assert (z / 2 ^ k = -1) as -> by nia. apply Z.bits_m1. lia.
+  - assert (z / 2 ^ k = 0) as -> by nia. apply Z.bits_0.
+Qed.
+
+Lemma bits_signed_range n z b :
+  n ≠ 0%N → (∀ i, Z.of_N n - 1 ≤ i → Z.testbit z i = b) → in_signed_range n z.
+Proof.
+  intros Hn Hb. unfold in_signed_range. rewrite bv_half_modulus_pow by done.
+  set (k := Z.of_N n - 1).
+  assert (Hk : 0 < 2 ^ k) by (apply Z.pow_pos_nonneg; lia).
+  pose proof (Z.div_mod z (2 ^ k) ltac:(lia)) as Hd. pose proof (Z.mod_pos_bound z (2 ^ k) Hk).
+  assert (Hq : z / 2 ^ k = if b then -1 else 0).
+  { apply Z.bits_inj'. intros j Hj. rewrite <- Z.shiftr_div_pow2 by lia.
+    rewrite Z.shiftr_spec, Hb by lia. destruct b; [by rewrite Z.bits_m1 | by rewrite Z.bits_0]. }
+  destruct b; rewrite Hq in Hd; lia.
+Qed.
+
+(** A small start: the result fits in [J] bits. *)
+Lemma ssi_small J w m s u :
+  0 ≤ w → 0 ≤ u < 2 ^ w → J ≠ 0%N → s + w ≤ Z.of_N J - 1 → in_signed_range J m →
+  in_signed_range J (ssi w m s u).
+Proof.
+  intros Hw Hu HJ Hs Hm. apply (bits_signed_range J _ (m <? 0) HJ). intros i Hi.
+  rewrite testbit_ssi by lia.
+  replace ((s <=? i) && (i <? s + w)) with false by (symmetry; apply andb_false_iff; right; apply Z.ltb_ge; lia).
+  by apply (signed_range_bits J).
+Qed.
+
+(** A large start: if the result fits in [R ≤ L] bits it is [m], and so is
+    the result for any other start at least [L]. *)
+Lemma ssi_large L R w m s s' u :
+  0 ≤ w → 0 ≤ u < 2 ^ w → (R ≤ L)%N → in_signed_range L m →
+  Z.of_N L ≤ s → Z.of_N L ≤ s' →
+  in_signed_range R (ssi w m s u) → ssi w m s u = m ∧ ssi w m s' u = m.
+Proof.
+  intros Hw Hu HRL Hm Hs Hs' Hr.
+  destruct (in_signed_range_bound _ _ Hr) as (HR & _).
+  pose proof (signed_range_bits _ _ Hr) as Hrb.
+  pose proof (signed_range_bits _ _ Hm) as Hmb.
+  set (r := ssi w m s u) in *.
+  (* the sign of the result is the sign of [m] *)
+  assert (Hc : (r <? 0) = (m <? 0)).
+  { rewrite <- (Hrb (s - 1)) by lia. rewrite <- (Hmb (s - 1)) by lia.
+    unfold r. rewrite testbit_ssi by lia.
+    replace ((s <=? s - 1) && (s - 1 <? s + w)) with false by (symmetry; apply andb_false_iff; left; apply Z.leb_gt; lia).
+    done. }
+  (* so every bit of [u] is the sign of [m] *)
+  assert (Hu' : ∀ j, 0 ≤ j < w → Z.testbit u j = (m <? 0)).
+  { intros j Hj. rewrite <- Hc, <- (Hrb (s + j)) by lia. unfold r. rewrite testbit_ssi by lia.
+    replace ((s <=? s + j) && (s + j <? s + w)) with true
+      by (symmetry; apply andb_true_iff; split; [apply Z.leb_le | apply Z.ltb_lt]; lia).
+    f_equal. lia. }
+  assert (Hall : ∀ t, Z.of_N L ≤ t → ssi w m t u = m).
+  { intros t Ht. apply Z.bits_inj'. intros i Hi. rewrite testbit_ssi by lia.
+    destruct ((t <=? i) && (i <? t + w)) eqn:Hreg; [| done].
+    apply andb_true_iff in Hreg as [Hreg1 Hreg2]. apply Z.leb_le in Hreg1. apply Z.ltb_lt in Hreg2.
+    rewrite Hu', Hmb by lia. done. }
+  split; by apply Hall.
+Qed.
+
+(** [min(s, L)], for an integer [s] of width [ks]. *)
+Definition clamp_hi (ks : N) (es : exp) (L : Z) : exp :=
+  let M := N.max ks (signed_width L) in
+  let sc := cast_int ks M es in
+  Ite (Cmp Bvsle sc (lit M L)) sc (lit M L).
+
+Lemma eval_clamp_hi env ks es L (s : bv ks) :
+  eval env es = Some (Bv ks s) →
+  ∃ y : bv (N.max ks (signed_width L)), eval env (clamp_hi ks es L) = Some (Bv _ y) ∧
+    (in_signed_range ks (bv_signed s) → bv_signed y = Z.min (bv_signed s) L).
+Proof.
+  intros Hs. unfold clamp_hi. set (M := N.max ks (signed_width L)).
+  destruct (eval_cast_int env ks M es s Hs) as (y & Hy & Hsy).
+  pose proof (eval_cmp env Bvsle _ _ M _ _ Hy (eval_lit_Z env M L)) as Hc.
+  eexists. split; [exact (eval_ite_bv env _ _ _ _ M _ _ Hc Hy (eval_lit_Z env M L)) |].
+  intros Hr. rewrite bv_swrap_small in Hsy by (eapply in_signed_range_mono; [| exact Hr]; lia).
+  assert (HL : bv_signed (Z_to_bv M L) = L).
+  { apply lit_signed. eapply in_signed_range_mono; [| apply signed_width_in_range]. lia. }
+  cbn [eval_cmpop]. rewrite HL, Hsy.
+  destruct (Z.leb_spec (bv_signed s) L); simpl; [lia |]. rewrite HL. lia.
+Qed.
+
+Definition ssi_body (K L J km ks : N) (lx cx em es : exp) : exp :=
+  let M := N.max ks (signed_width (Z.of_N L)) in
+  let s' := clamp_hi ks es (Z.of_N L) in
+  let lJ := lit (required_width J) (Z.of_N J) in
+  let mk := sh_body Shl J lJ (ucast_int K J (mask K lx)) M s' in
+  let xs := sh_body Shl J lJ (ucast_int K J cx) M s' in
+  Binop Bvor (Binop Bvand (cast_int km J em) (Unop Bvnot mk)) xs.
+
+Lemma ssi_bits J m a b :
+  Z.lor (Z.land (bv_wrap J m) (bv_wrap J (Z.lnot (bv_wrap J a)))) (bv_wrap J b) =
+  bv_wrap J (Z.lor (Z.land m (Z.lnot a)) b).
+Proof.
+  apply Z.bits_inj'. intros n Hn.
+  rewrite Z.lor_spec, Z.land_spec, !testbit_wrap, Z.lnot_spec, testbit_wrap by done.
+  rewrite Z.lor_spec, Z.land_spec, Z.lnot_spec by done.
+  destruct (n <? Z.of_N J); simpl; done.
+Qed.
+
+Lemma eval_ssi_body env K L J km ks lx cx em es (l : bv (required_width K)) (c : bv K) (m : bv km) (s : bv ks) :
+  (K ≤ J)%N →
+  eval env lx = Some (Bv _ l) → eval env cx = Some (Bv K c) →
+  eval env em = Some (Bv km m) → eval env es = Some (Bv ks s) →
+  ∃ z : bv J, eval env (ssi_body K L J km ks lx cx em es) = Some (Bv J z) ∧
+    (in_signed_range ks (bv_signed s) → bv_unsigned l ≤ Z.of_N K →
+     bv_unsigned z = bv_wrap J (ssi (bv_unsigned l) (bv_signed m) (Z.min (bv_signed s) (Z.of_N L)) (bv_unsigned c))).
+Proof.
+  intros HKJ Hl Hc Hm Hs. unfold ssi_body.
+  assert (HlJ : eval env (lit (required_width J) (Z.of_N J)) =
+                Some (Bv (required_width J) (Z_to_bv (required_width J) (Z.of_N J)))) by done.
+  assert (HulJ : bv_unsigned (Z_to_bv (required_width J) (Z.of_N J)) = Z.of_N J).
+  { apply lit_unsigned, required_width_bound. done. }
+  destruct (eval_clamp_hi env ks es (Z.of_N L) s Hs) as (s' & Hs' & Hss').
+  destruct (eval_mask env K lx l Hl) as (mk & Hmk & Hmkv).
+  destruct (eval_ucast_int env K J _ mk Hmk) as (mkJ & HmkJ & HumkJ).
+  destruct (eval_ucast_int env K J _ c Hc) as (cJ & HcJ & HucJ).
+  destruct (eval_sh_body Shl env J _ _ _ _ _ mkJ s' HlJ HmkJ Hs') as (a & Ha & Hav).
+  destruct (eval_sh_body Shl env J _ _ _ _ _ cJ s' HlJ HcJ Hs') as (b & Hb & Hbv).
+  destruct (eval_cast_int env km J em m Hm) as (mJ & HmJ & HsmJ).
+  pose proof (eval_unop env Bvnot _ J _ Ha) as Hnot.
+  pose proof (eval_binop env Bvand _ _ J _ _ HmJ Hnot) as Hand.
+  eexists. split; [exact (eval_binop env Bvor _ _ J _ _ Hand Hb) |].
+  intros Hsr HlK. specialize (Hss' Hsr).
+  assert (HJ : ∀ (y : bv J), 0 ≤ bv_unsigned y < 2 ^ Z.of_N J).
+  { intros y. pose proof (bv_unsigned_in_range J y). unfold bv_modulus in *. lia. }
+  assert (HKJ' : bv_modulus K ≤ bv_modulus J) by (apply bv_modulus_le_mono; lia).
+  cbn [SmtExp.eval_binop SmtExp.eval_unop].
+  rewrite bv_or_unsigned, bv_and_unsigned, bv_not_unsigned.
+  rewrite (Hav J), (Hbv J) by (done || lia || apply HJ). cbn [kind_spec].
+  rewrite HumkJ, HucJ, Hmkv, Hss' by done.
+  rewrite <- bv_wrap_signed, HsmJ, bv_wrap_swrap.
+  pose proof (bv_unsigned_in_range K c).
+  rewrite (bv_wrap_small J (bv_unsigned c)) by lia.
+  rewrite (bv_wrap_small J (Z.ones (bv_unsigned l))).
+  2: { rewrite Z.ones_equiv. pose proof (Z.pow_pos_nonneg 2 (bv_unsigned l)).
+       pose proof (bv_unsigned_in_range _ l). assert (2 ^ bv_unsigned l ≤ bv_modulus K).
+       { unfold bv_modulus. apply Z.pow_le_mono_r; lia. }
+       pose proof (Z.pow_pos_nonneg 2 (bv_unsigned l)). lia. }
+  unfold ssi. by rewrite <- ssi_bits.
+Qed.
+
+Lemma fits_int_range cfg rt R z :
+  int_width cfg rt = Some R → fits cfg rt (V_int z) → in_signed_range R z.
+Proof.
+  intros HR [Hv Hf]. destruct rt; simpl in *; try discriminate; injection HR as <-; try done.
+  subst. apply signed_width_in_range.
+Qed.
+
+(** Two results that are equal whenever either is representable in the
+    width of the return type have the same [result_ok]. *)
+Lemma result_ok_transfer cfg env rt R e cs z z' :
+  int_width cfg rt = Some R →
+  (in_signed_range R z → z = z') → (in_signed_range R z' → z' = z) →
+  result_ok cfg env rt e cs (V_int z') → result_ok cfg env rt e cs (V_int z).
+Proof.
+  intros HR H1 H2 (Hwf & Hs & He). split; [done |]. split.
+  - intros Hp. destruct (Hs Hp) as (sv & Hsv & Hr). exists sv. split; [done |].
+    pose proof (fits_int_range _ _ _ _ HR (repr_fits _ _ _ _ Hr)) as Hz'. by rewrite <- (H2 Hz').
+  - intros Hf. apply He. pose proof (fits_int_range _ _ _ _ HR Hf) as Hz. by rewrite <- (H1 Hz).
+Qed.
+
+Lemma valid_transfer cfg rt R z z' :
+  int_width cfg rt = Some R → (in_signed_range R z → z = z') →
+  valid rt (V_int z) → valid rt (V_int z').
+Proof.
+  intros HR H1 Hv. destruct rt; simpl in *; try discriminate; injection HR as <-; try done.
+  - by rewrite <- (H1 Hv).
+  - subst. rewrite <- H1; [done | apply signed_width_in_range].
+Qed.
+
+Definition gen_set_slice_int : generator := λ cfg cts rt es,
+  match cts, es with
+  | [_; ct2; ct3; ct4], [_; e2; e3; e4] =>
+      match int_width cfg ct2, int_width cfg ct3, bits_max cfg ct4, int_width cfg rt with
+      | Some km, Some ks, Some K, Some R =>
+          let L := N.max (N.max km R) 1 in
+          let J := (L + K + 1)%N in
+          let* vx := view cfg ct4 K e4 in
+          resize cfg (CT_fint J) rt (ssi_body K L J km ks (Sbv_len vx) (Sbv_contents vx) e2 e3)
+      | _, _, _, _ => fail "gen_set_slice_int"
+      end
+  | _, _ => fail "gen_set_slice_int"
+  end.
+
+Theorem gen_set_slice_int_correct : implements set_slice_int_prim gen_set_slice_int.
+Proof.
+  eapply implements4; [reflexivity |].
+  intros cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4 Hcfg H1 H2 H3 H4 Hrt. simpl in Hrt.
+  apply subtyp_bits_is_bits in H4.
+  destruct (subtyp_int_width cfg ct2 H2) as (km & Hkm).
+  destruct (subtyp_int_width cfg ct3 H3) as (ks & Hks).
+  destruct (is_bits_bits_max cfg ct4 H4) as (K & HK).
+  destruct (subtyp_int_width cfg rt Hrt) as (R & HR).
+  unfold gen_set_slice_int. rewrite Hkm, Hks, HK, HR.
+  set (L := N.max (N.max km R) 1). set (J := (L + K + 1)%N).
+  destruct (view_total cfg ct4 K e4 H4) as (vx & Hvx & _).
+  rewrite Hvx, bind_Ok_nil.
+  set (body := ssi_body K L J km ks (Sbv_len vx) (Sbv_contents vx) e2 e3).
+  destruct (resize_total cfg (CT_fint J) rt ST_int body I Hrt) as (e & cs & Hg & Hwf).
+  exists e, cs. split; [done |]. split.
+  - intros env _ Hs2 Hs3 Hs4. apply Hwf.
+    destruct (view_sort cfg env ct4 K e4 vx H4 Hvx Hs4) as (l & c & Hx).
+    destruct (int_has_sort cfg env ct2 km e2 Hkm Hs2) as (m & Hm).
+    destruct (int_has_sort cfg env ct3 ks e3 Hks Hs3) as (s & Hs).
+    destruct (eval_ssi_body env K L J km ks _ _ e2 e3 l c m s ltac:(lia)
+                (eval_sbv_len env vx K l c Hx) (eval_sbv_contents env vx K l c Hx) Hm Hs) as (z & Hz & _).
+    eexists. split; [exact Hz | done].
+  - intros env a1 a2 a3 a4 v _ Ha2 Ha3 Ha4 Hsem Hv.
+    destruct (view_arg cfg env ct4 K e4 _ Hcfg H4 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha4)
+      as (vx' & x & l & c & Hvx' & -> & Hx & Hl & Hc & HxK).
+    rewrite Hvx in Hvx'. injection Hvx' as <-.
+    destruct (int_arg cfg env ct2 km e2 _ Hkm Ha2) as (im & m & -> & Hm & Hsm & _ & Hmr).
+    destruct (int_arg cfg env ct3 ks e3 _ Hks Ha3) as (is & s & -> & Hs & Hss & _ & Hsr).
+    simpl in Hsem. destruct a1; try discriminate.
+    destruct (PrimBits.width x =? z) eqn:Hw; simpl in Hsem; [| discriminate].
+    injection Hsem as <-. apply Z.eqb_eq in Hw. unfold PrimBits.width in Hw. subst z.
+    rewrite set_slice_int_ssi in Hv |- * by lia.
+    set (w := Z.of_N (bvn_n x)) in *. set (u := bvn_unsigned x) in *.
+    pose proof (bvn_unsigned_bound x) as Hu. unfold bv_modulus in Hu. fold w u in Hu.
+    destruct (eval_ssi_body env K L J km ks _ _ e2 e3 l c m s ltac:(lia)
+                (eval_sbv_len env vx K l c Hx) (eval_sbv_contents env vx K l c Hx) Hm Hs) as (b & Hb & Hbv).
+    rewrite Hss in Hbv. specialize (Hbv Hsr ltac:(rewrite Hl; lia)).
+    rewrite Hl, Hc, Hsm in Hbv.
+    set (v' := ssi w im (Z.min is (Z.of_N L)) u) in *.
+    assert (HmL : in_signed_range L im) by (eapply in_signed_range_mono; [| exact Hmr]; lia).
+    assert (HvJ : in_signed_range J v').
+    { apply ssi_small; try lia. eapply in_signed_range_mono; [| exact HmL]; lia. }
+    assert (Hsb : bv_signed b = v') by (erewrite bv_signed_of_wrap; [by apply bv_swrap_small | exact Hbv]).
+    assert (Hrel : (in_signed_range R (ssi w im is u) → ssi w im is u = v') ∧
+                   (in_signed_range R v' → v' = ssi w im is u)).
+    { unfold v'. destruct (Z.le_gt_cases is (Z.of_N L)) as [Hle | Hgt].
+      - rewrite Z.min_l by lia. done.
+      - rewrite Z.min_r by lia. split; intros Hr.
+        + destruct (ssi_large L R w im is (Z.of_N L) u ltac:(lia) Hu ltac:(lia) HmL ltac:(lia) ltac:(lia) Hr)
+            as (-> & ->). done.
+        + destruct (ssi_large L R w im (Z.of_N L) is u ltac:(lia) Hu ltac:(lia) HmL ltac:(lia) ltac:(lia) Hr)
+            as (-> & ->). done. }
+    destruct Hrel as (Hr1 & Hr2).
+    eapply result_ok_transfer; [exact HR | exact Hr1 | exact Hr2 |].
+    eapply (resize_ok cfg env (CT_fint J) rt ST_int); [done | done | done | exact Hg | | ].
+    + eapply fint_arg_ok; [exact Hb | exact Hsb | exact HvJ].
+    + eapply valid_transfer; [exact HR | exact Hr1 | exact Hv].
+Qed.
