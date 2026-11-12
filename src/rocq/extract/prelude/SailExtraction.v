@@ -73,6 +73,7 @@ From Sail Require Smt.SmtBits.
 From Sail Require Smt.SmtExtend.
 From Sail Require Smt.SmtShift.
 From Sail Require Smt.SmtIndex.
+From Sail Require Smt.SmtConv.
 From Sail Require Import ValueType.
 From Sail Require Import Domain.TransferBitvectorInterval.
 From Sail Require ZAst.
@@ -99,6 +100,7 @@ Separate Extraction
   Smt.SmtExtend
   Smt.SmtShift
   Smt.SmtIndex
+  Smt.SmtConv
   TransferBitvectorInterval.Ops
   ZAst.ExpBuilder
   ZAst.Make

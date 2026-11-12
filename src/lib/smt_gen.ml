@@ -1839,8 +1839,8 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "ones" -> unary_primop (verified1 Extraction.SmtExtend.gen_ones builtin_ones)
     | "zero_extend" -> binary_primop (verified2 Extraction.SmtExtend.gen_zero_extend builtin_zero_extend)
     | "sign_extend" -> binary_primop (verified2 Extraction.SmtExtend.gen_sign_extend builtin_sign_extend)
-    | "sail_signed" -> unary_primop builtin_signed
-    | "sail_unsigned" -> unary_primop builtin_unsigned
+    | "sail_signed" -> unary_primop (verified1 Extraction.SmtConv.gen_signed builtin_signed)
+    | "sail_unsigned" -> unary_primop (verified1 Extraction.SmtConv.gen_unsigned builtin_unsigned)
     | "slice" -> ternary_primop (verified3 Extraction.SmtIndex.gen_slice builtin_slice)
     | "slice_inc" -> ternary_primop (verified3 Extraction.SmtIndex.gen_slice_inc builtin_slice_inc)
     | "add_bits" -> binary_primop (verified2 Extraction.SmtBits.gen_add_bits (builtin_arith_bits "bvadd"))

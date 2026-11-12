@@ -37,6 +37,7 @@
   Smt.SmtExtend
   Smt.SmtShift
   Smt.SmtIndex
+  Smt.SmtConv
   Smt.SmtPrims
   Semantics
   Tactics
