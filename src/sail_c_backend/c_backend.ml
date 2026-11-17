@@ -1419,6 +1419,32 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
         string "  { /* try */"
         ^^ jump 2 2 (sq_separate_map hardline (codegen_instr fid ctx) instrs)
         ^^ hardline ^^ string "  }"
+    (* to_bytes_le and from_bytes_le have the C externs sail_to_bytes_le and sail_from_bytes_le. Calls are precise, so
+       the bitvector is always lbits. Call the runtime helpers, not the generic Sail loop over bitvector slices. *)
+    | I_funcall (CR_one x, Call, (f, _), [_; v]) when ctx_is_extern f ctx && ctx_get_extern f ctx = "sail_from_bytes_le"
+      -> (
+        match (cval_ctyp v, clexp_ctyp x) with
+        | CT_vector (CT_fbits 8), CT_lbits ->
+            let vec = sgen_cval v in
+            ksprintf string "  sail_from_bytes_le(%s, %s.len, %s.data);" (sgen_clexp l x) vec vec
+        | vec_ctyp, ctyp ->
+            Reporting.unreachable l __POS__
+              ("from_bytes_le from " ^ string_of_ctyp vec_ctyp ^ " to " ^ string_of_ctyp ctyp)
+      )
+    | I_funcall (CR_one x, Call, (f, _), [_; b]) when ctx_is_extern f ctx && ctx_get_extern f ctx = "sail_to_bytes_le"
+      -> (
+        match (cval_ctyp b, clexp_ctyp x) with
+        | CT_lbits, (CT_vector (CT_fbits 8) as vec_ctyp) ->
+            let vec = sgen_clexp_pure l x and b = sgen_cval b in
+            sail_kill ~prefix:"  " ~suffix:";" (sgen_ctyp_name vec_ctyp) "&%s" vec
+            ^^ hardline
+            ^^ ksprintf string "  internal_vector_init_%s(&%s, (%s).len / 8);" (sgen_ctyp_name vec_ctyp) vec b
+            ^^ hardline
+            ^^ ksprintf string "  sail_to_bytes_le(%s.data, %s.len, %s);" vec vec b
+        | ctyp, vec_ctyp ->
+            Reporting.unreachable l __POS__
+              ("to_bytes_le from " ^ string_of_ctyp ctyp ^ " to " ^ string_of_ctyp vec_ctyp)
+      )
     | I_funcall (x, extern_info, f, args) ->
         let special_extern = match extern_info with Extern _ -> true | Call -> false in
         let x =
