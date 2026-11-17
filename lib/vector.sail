@@ -469,7 +469,8 @@ $endif
 overload __size = {__id, bitvector_length, vector_length}
 
 // Little endian bytes conversion, least significant byte ends up at index 0 in the vector
-val to_bytes_le : forall 'n, 'n > 0. (implicit('n), bits (8 * 'n)) -> vector('n, bits(8))
+// In C, this calls a runtime helper in sail.h
+val to_bytes_le = pure {c: "sail_to_bytes_le"} : forall 'n, 'n > 0. (implicit('n), bits (8 * 'n)) -> vector('n, bits(8))
 
 $ifdef _DEFAULT_DEC
 function to_bytes_le(n, b) = {
@@ -489,7 +490,8 @@ function to_bytes_le(n, b) = {
 }
 $endif
 
-val from_bytes_le : forall 'n, 'n > 0. (implicit('n), vector('n, bits(8))) -> bits(8 * 'n)
+// In C, this calls a runtime helper in sail.h
+val from_bytes_le = pure {c: "sail_from_bytes_le"} : forall 'n, 'n > 0. (implicit('n), vector('n, bits(8))) -> bits(8 * 'n)
 
 $ifdef _DEFAULT_DEC
 function from_bytes_le(n, v) = {
