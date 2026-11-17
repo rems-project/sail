@@ -57,6 +57,14 @@
 
 #include"sail.h"
 
+char sail_empty_string[1] = "";
+
+sail_string sail_string_reserve(sail_string str, size_t size)
+{
+  if (str == NULL || str == sail_empty_string) return (sail_string)sail_malloc(size);
+  return (sail_string)realloc(str, size);
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -177,29 +185,26 @@ bool UNDEFINED(bool)(const unit u) {
 
 void CREATE(sail_string)(sail_string *str)
 {
-  char *istr = (char *) sail_malloc(1 * sizeof(char));
-  istr[0] = '\0';
-  *str = istr;
+  *str = sail_empty_string;
 }
 
 void RECREATE(sail_string)(sail_string *str)
 {
-  sail_free(*str);
-  char *istr = (char *) sail_malloc(1 * sizeof(char));
-  istr[0] = '\0';
-  *str = istr;
+  sail_string_free(*str);
+  *str = sail_empty_string;
 }
 
 void COPY(sail_string)(sail_string *str1, const_sail_string str2)
 {
   size_t len = strlen(str2);
-  *str1 = (sail_string)realloc(*str1, len + 1);
-  *str1 = strcpy(*str1, str2);
+  if (*str1 == str2) return;
+  *str1 = sail_string_reserve(*str1, len + 1);
+  memcpy(*str1, str2, len + 1);
 }
 
 void KILL(sail_string)(sail_string *str)
 {
-  sail_free(*str);
+  sail_string_free(*str);
 }
 
 bool eq_string(const_sail_string str1, const_sail_string str2)
@@ -216,36 +221,20 @@ void undefined_string(sail_string *str, const unit u) {}
 
 void concat_str(sail_string *stro, const_sail_string str1, const_sail_string str2)
 {
-  sail_string in1;
-  sail_string in2;
   size_t in1_len = strlen(str1);
   size_t in2_len = strlen(str2);
-  bool in1_free = false;
-  bool in2_free = false;
 
-  if (*stro == str1) {
-    in1 = (sail_string)sail_malloc(in1_len + 1);
-    strcpy(in1, str1);
-    in1_free = true;
+  if (*stro == str1 || *stro == str2) {
+    sail_string out = (sail_string)sail_malloc(in1_len + in2_len + 1);
+    memcpy(out, str1, in1_len);
+    memcpy(out + in1_len, str2, in2_len + 1);
+    sail_string_free(*stro);
+    *stro = out;
   } else {
-    in1 = (sail_string)str1;
+    *stro = sail_string_reserve(*stro, in1_len + in2_len + 1);
+    memcpy(*stro, str1, in1_len);
+    memcpy(*stro + in1_len, str2, in2_len + 1);
   }
-
-  if (*stro == str2) {
-    in2 = (sail_string)sail_malloc(in2_len + 1);
-    strcpy(in2, str2);
-    in2_free = true;
-  } else {
-    in2 = (sail_string)str2;
-  }
-
-  *stro = (sail_string)realloc(*stro, in1_len + in2_len + 1);
-  (*stro)[0] = '\0';
-  strcat(*stro, in1);
-  strcat(*stro, in2);
-
-  if (in1_free) sail_free(in1);
-  if (in2_free) sail_free(in2);
 }
 
 bool string_startswith(const_sail_string s, const_sail_string prefix)
@@ -263,11 +252,11 @@ void string_drop(sail_string *dst, const_sail_string s, sail_int ns)
   size_t len = strlen(s);
   mach_int n = CREATE_OF(mach_int, sail_int)(ns);
   if (len >= n) {
-    *dst = (sail_string)realloc(*dst, (len - n) + 1);
+    *dst = sail_string_reserve(*dst, (len - n) + 1);
     memcpy(*dst, s + n, len - n);
     (*dst)[len - n] = '\0';
   } else {
-    *dst = (sail_string)realloc(*dst, 1);
+    *dst = sail_string_reserve(*dst, 1);
     **dst = '\0';
   }
 }
@@ -282,7 +271,7 @@ void string_take(sail_string *dst, const_sail_string s, sail_int ns)
   } else {
     to_copy = n;
   }
-  *dst = (sail_string)realloc(*dst, to_copy + 1);
+  *dst = sail_string_reserve(*dst, to_copy + 1);
   memcpy(*dst, s, to_copy);
   (*dst)[to_copy] = '\0';
 }
@@ -418,38 +407,84 @@ void RECREATE_OF(sail_int, sail_string)(sail_int *rop, const_sail_string str)
   CONVERT_OF(sail_int, sail_string)(rop, str);
 }
 
-void dec_str(sail_string *str, const sail_int n)
+/*
+ * Return a new string: prefix, then v in hex, zero-padded to at least
+ * width digits. width must be at most 16.
+ */
+static char *sail_hex_u64(const char *prefix, uint64_t v, size_t width, bool upper)
 {
-  sail_mpz_view v;
-  sail_free(*str);
-  gmp_asprintf(str, "%Zd", sail_int_view(&v, n));
+  const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+  char buf[16];
+  size_t n = 0;
+  do {
+    buf[n++] = digits[v & 0xF];
+    v >>= 4;
+  } while (v != 0);
+  while (n < width) buf[n++] = '0';
+  size_t prefix_len = strlen(prefix);
+  char *str = (char *)sail_malloc(prefix_len + n + 1);
+  memcpy(str, prefix, prefix_len);
+  for (size_t i = 0; i < n; i++) str[prefix_len + i] = buf[n - 1 - i];
+  str[prefix_len + n] = '\0';
+  return str;
 }
 
-static void hex_str_fmt(sail_string *str, const sail_int n, const char *neg_fmt, const char *pos_fmt)
+/*
+ * Return a new string with the decimal value of a 64-bit integer.
+ */
+static char *sail_dec_string(int64_t value)
 {
-  sail_mpz_view v;
-  mpz_srcptr z = sail_int_view(&v, n);
-  sail_free(*str);
+  char buf[24];
+  char *p = buf + sizeof(buf);
+  *--p = '\0';
+  uint64_t mag = value < 0 ? -(uint64_t)value : (uint64_t)value;
+  do {
+    *--p = (char)('0' + mag % 10);
+    mag /= 10;
+  } while (mag != 0);
+  if (value < 0) *--p = '-';
+  size_t len = (size_t)(buf + sizeof(buf) - p);
+  char *str = (char *)sail_malloc(len);
+  memcpy(str, p, len);
+  return str;
+}
 
-  if (mpz_sgn(z) < 0) {
+void dec_str(sail_string *str, const sail_int n)
+{
+  sail_string_free(*str);
+  if (SAIL_LIKELY(n.big == NULL)) {
+    *str = sail_dec_string(n.val);
+  } else {
+    gmp_asprintf(str, "%Zd", n.big);
+  }
+}
+
+static void hex_str_fmt(sail_string *str, const sail_int n, bool upper)
+{
+  sail_string_free(*str);
+
+  if (SAIL_LIKELY(n.big == NULL)) {
+    uint64_t mag = n.val < 0 ? -(uint64_t)n.val : (uint64_t)n.val;
+    *str = sail_hex_u64(n.val < 0 ? "-0x" : "0x", mag, 0, upper);
+  } else if (mpz_sgn(n.big) < 0) {
     mpz_t abs;
     mpz_init(abs);
-    mpz_abs(abs, z);
-    gmp_asprintf(str, neg_fmt, abs);
+    mpz_abs(abs, n.big);
+    gmp_asprintf(str, upper ? "-0x%ZX" : "-0x%Zx", abs);
     mpz_clear(abs);
   } else {
-    gmp_asprintf(str, pos_fmt, z);
+    gmp_asprintf(str, upper ? "0x%ZX" : "0x%Zx", n.big);
   }
 }
 
 void hex_str(sail_string *str, const sail_int n)
 {
-  hex_str_fmt(str, n, "-0x%Zx", "0x%Zx");
+  hex_str_fmt(str, n, false);
 }
 
 void hex_str_upper(sail_string *str, const sail_int n)
 {
-  hex_str_fmt(str, n, "-0x%ZX", "0x%ZX");
+  hex_str_fmt(str, n, true);
 }
 
 void shl_int(sail_int *rop, const sail_int op1, const sail_int op2)
@@ -1881,22 +1916,20 @@ void string_of_int(sail_string *str, const sail_int i)
   dec_str(str, i);
 }
 
-/* asprintf is a GNU extension, but it should exist on BSD */
 void string_of_fbits(sail_string *str, const fbits op)
 {
-  sail_free(*str);
-  int bytes = asprintf(str, "0x%" PRIx64, op);
-  if (bytes == -1) {
-    fprintf(stderr, "Could not print bits 0x%" PRIx64 "\n", op);
-  }
+  sail_string_free(*str);
+  *str = sail_hex_u64("0x", op, 0, false);
 }
 
 void string_of_lbits(sail_string *str, const lbits op)
 {
-  sail_free(*str);
+  sail_string_free(*str);
   sail_mpz_view v;
   mpz_srcptr z = sail_lbits_view(&v, op);
-  if ((op.len % 4) == 0) {
+  if ((op.len % 4) == 0 && op.len <= 64) {
+    *str = sail_hex_u64("0x", op.word, op.len / 4, true);
+  } else if ((op.len % 4) == 0) {
     gmp_asprintf(str, "0x%*0ZX", op.len / 4, z);
   } else {
     *str = (char *) sail_malloc((op.len + 3) * sizeof(char));
@@ -1911,17 +1944,14 @@ void string_of_lbits(sail_string *str, const lbits op)
 
 void decimal_string_of_fbits(sail_string *str, const fbits op)
 {
-  sail_free(*str);
-  int bytes = asprintf(str, "%" PRId64, op);
-  if (bytes == -1) {
-    fprintf(stderr, "Could not print bits %" PRId64 "\n", op);
-  }
+  sail_string_free(*str);
+  *str = sail_dec_string((int64_t)op);
 }
 
 void decimal_string_of_lbits(sail_string *str, const lbits op)
 {
   sail_mpz_view v;
-  sail_free(*str);
+  sail_string_free(*str);
   gmp_asprintf(str, "%Zd", sail_lbits_view(&v, op));
 }
 
