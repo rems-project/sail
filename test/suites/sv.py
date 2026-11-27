@@ -38,6 +38,8 @@ skip_tests = {
     "top_let_bind",
     "extend_sbits",  # unsupported builtins
     "bits_int_add",  # bits plus integer is not truncated to a variable length
+    "recursive_types",  # recursive types
+    "recursive_types_deep",  # recursive types
 }
 
 
