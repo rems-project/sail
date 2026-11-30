@@ -863,10 +863,7 @@ module Make (Config : CONFIG) = struct
                 (* If the assert is only reachable under some path-condition, then the assert should pass
                    whenever the path-condition is not true. *)
                 let cond =
-                  match pathcond with
-                  | Some pathcond ->
-                      Fn ("or", [Fn ("not", [pathcond]); Fn ("not", [Var (Name (mk_id "assert_reachable#", -1))]); cond])
-                  | None -> cond
+                  match pathcond with Some pathcond -> Fn ("or", [Fn ("not", [pathcond]); cond]) | None -> cond
                 in
                 wrap (SVS_block [SVS_aux (SVS_assert (ngen_asrt (), cond, msg), l); SVS_aux (SVS_assign (ret, Unit), l)])
             | _ -> Reporting.unreachable l __POS__ "Invalid arguments for sail_assert"
@@ -1454,7 +1451,10 @@ module Make (Config : CONFIG) = struct
                 muxers;
               let* this_pathcond =
                 let* pi = mapM Smt.smt_cval (get_pi n) in
-                return (Smt_exp.simp SimpSet.empty (smt_conj (Var (Name (mk_id "assert_reachable#", -1)) :: pi)))
+                let assert_reachable =
+                  if footprint.contains_assert then [Var (Name (mk_id "assert_reachable#", -1))] else []
+                in
+                return (Smt_exp.simp SimpSet.empty (smt_conj (assert_reachable @ pi)))
               in
               let* block = svir_cfnode spec_info ctx this_pathcond cfnode in
               List.iter add_comb_statement block;
