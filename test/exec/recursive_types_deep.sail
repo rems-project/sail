@@ -28,14 +28,15 @@ function list_length(xs) = {
 val main : unit -> unit
 
 function main() = {
-  // Destroying a very long list must not overflow the stack
+  // Destroying a very long list must not overflow the stack. 300000
+  // elements is enough to overflow the stack in C if boxes are freed
+  // recursively, while still being quick to run in the interpreter.
   var xs : List(int) = Nil();
   var i : int = 0;
-  while i < 1000000 do {
+  while i < 300000 do {
     xs = Cons(i, xs);
     i = i + 1
   };
-  print_int("length = ", list_length(xs));
   let ys = xs;
   xs = Nil();
   print_int("length = ", list_length(ys));
