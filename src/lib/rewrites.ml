@@ -868,6 +868,9 @@ let rec disjoint_pat env (P_aux (p1, annot1) as pat1) (P_aux (p2, annot2) as pat
   | P_app (id1, args1), P_app (id2, args2) -> Id.compare id1 id2 <> 0 || List.exists2 (disjoint_pat env) args1 args2
   | P_vector pats1, P_vector pats2 | P_tuple pats1, P_tuple pats2 | P_list pats1, P_list pats2 ->
       List.length pats1 <> List.length pats2 || List.exists2 (disjoint_pat env) pats1 pats2
+  | P_cons _, P_list [] | P_list [], P_cons _ -> true
+  | P_cons (h1, t1), P_list (h2 :: t2) -> disjoint_pat env h1 h2 || disjoint_pat env t1 (P_aux (P_list t2, annot2))
+  | P_list (h1 :: t1), P_cons (h2, t2) -> disjoint_pat env h1 h2 || disjoint_pat env (P_aux (P_list t1, annot1)) t2
   | _ -> false
 
 let equiv_pats pat1 pat2 =
@@ -906,8 +909,11 @@ let rec pat_to_exp env (P_aux (pat, (l, annot)) as p_aux) =
       let concat_vectors vec1 vec2 = E_aux (E_vector_append (vec1, vec2), (l, empty_uannot)) in
       check_exp env (List.fold_right concat_vectors (List.map (fun p -> strip_exp (pat_to_exp p)) pats) empty_vec) typ
   | P_tuple pats -> rewrap (E_tuple (List.map pat_to_exp pats))
+  (* The type checker needs to know the element type for the empty list*)
+  | P_list [] -> add_e_typ env (typ_of_annot (l, annot)) (rewrap (E_list []))
   | P_list pats -> rewrap (E_list (List.map pat_to_exp pats))
-  | P_cons (p, ps) -> rewrap (E_cons (pat_to_exp p, pat_to_exp ps))
+  (* The type checker doesn't currently infer types for cons *)
+  | P_cons (p, ps) -> add_e_typ env (typ_of_annot (l, annot)) (rewrap (E_cons (pat_to_exp p, pat_to_exp ps)))
   | P_string_append pats ->
       let empty_string = annot_exp (E_lit (L_aux (L_string "", l))) l env string_typ in
       let string_append str1 str2 = annot_exp (E_app (mk_id "string_append", [str1; str2])) l env string_typ in
@@ -1980,7 +1986,7 @@ let pat_var (P_aux (paux, a)) =
       }
     ]} *)
 let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
-  let rewrite_fundef ctor_typ_map (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
+  let rewrite_fundef tq ctor_typ_map (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
     (* let rec_clauses, clauses = List.partition is_funcl_rec clauses in *)
     let clauses, aux_funs =
       List.fold_left
@@ -2026,10 +2032,11 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
       let funcls = List.map (fun (fcl, _, _) -> fcl) aux_funs in
       let env, quants, args_typ, ret_typ =
         match aux_funs with
-        | (FCL_aux (FCL_funcl (_, pexp), _), ctor_typq, ctor_typ) :: _ -> (
+        | (FCL_aux (FCL_funcl (_, pexp), _), _ctor_typq, ctor_typ) :: _ -> (
             let pat, _, exp, _ = destruct_pexp pexp in
+            (* We don't use ctor_typq here because we will have substituted them all *)
             let ctor_quants args_typ =
-              List.filter (fun qi -> KOptSet.subset (kopts_of_quant_item qi) (kopts_of_typ args_typ)) ctor_typq
+              List.filter (fun qi -> KOptSet.subset (kopts_of_quant_item qi) (kopts_of_typ args_typ)) tq
             in
             match ctor_typ with
             | Typ_aux (Typ_exist (kopts, nc, args_typ), _) ->
@@ -2070,19 +2077,30 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
         let subst typ =
           List.fold_left2 (fun typ kopt arg -> typ_subst (kopt_kid kopt) arg typ) typ (quant_kopts typ_tq) arg_typs
         in
-        List.fold_left
-          (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, subst typ) m)
-          Bindings.empty typ_ctors
+        let m =
+          List.fold_left
+            (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, subst typ) m)
+            Bindings.empty typ_ctors
+        in
+        (tq, m)
+    | Typ_aux (Typ_id typ_ctor, _) ->
+        let typ_tq, typ_ctors = Bindings.find typ_ctor (Env.get_variants env) in
+        let m =
+          List.fold_left
+            (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, typ) m)
+            Bindings.empty typ_ctors
+        in
+        (tq, m)
     | _ -> raise Not_found
   with
   | exception _ -> (ast, effect_info, env)
-  | ctor_typ_map ->
+  | tq, ctor_typ_map ->
       let defs, new_effect_info =
         List.fold_right
           (fun def (defs, effect_info) ->
             match def with
             | Def_aux (Def_fundef fundef, def_annot) when string_of_id (id_of_fundef fundef) = fun_name ->
-                let new_defs, new_ids = rewrite_fundef ctor_typ_map fundef def_annot in
+                let new_defs, new_ids = rewrite_fundef tq ctor_typ_map fundef def_annot in
                 ( new_defs @ defs,
                   List.fold_left (Effects.copy_function_effect (id_of_fundef fundef)) effect_info new_ids
                 )
