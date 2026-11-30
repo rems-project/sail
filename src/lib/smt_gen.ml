@@ -721,13 +721,6 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
   let verified_comparison gen name v1 v2 =
     verified2 gen (fun v1 v2 _ -> builtin_type_error name [v1; v2] None) v1 v2 CT_bool
 
-  let builtin_eq_int = verified_comparison Extraction.SmtInt.gen_eq_int "eq_int"
-
-  let builtin_lt = verified_comparison Extraction.SmtInt.gen_lt "lt"
-  let builtin_lteq = verified_comparison Extraction.SmtInt.gen_lteq "lteq"
-  let builtin_gt = verified_comparison Extraction.SmtInt.gen_gt "gt"
-  let builtin_gteq = verified_comparison Extraction.SmtInt.gen_gteq "gteq"
-
   let bvmask len =
     let all_ones = bvones lbits_size in
     let shift = Fn ("concat", [bvzero (lbits_size - lbits_index); len]) in
@@ -841,7 +834,8 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         let* x = smt_cval x in
         let* y = smt_cval y in
         return (Fn ("=", [x; y]))
-    | (CT_constant _ | CT_fint _ | CT_lint), (CT_constant _ | CT_fint _ | CT_lint) -> builtin_eq_int x y
+    | (CT_constant _ | CT_fint _ | CT_lint), (CT_constant _ | CT_fint _ | CT_lint) ->
+        verified_comparison Extraction.SmtInt.gen_eq_int "eq_int" x y
     | CT_unit, CT_unit -> return (Bool_lit true)
     | CT_enum _, CT_enum _ ->
         let* x = smt_cval x in
@@ -905,12 +899,12 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | "eq_bit" -> verified_only "eq_bit" Extraction.SmtBits.gen_eq_bits
     | "eq_bool" -> verified_only "eq_bool" Extraction.SmtPrims.gen_eq_bool
     | "eq_string" -> binary_primop (binary_smt "=")
-    | "eq_int" -> binary_primop_simple builtin_eq_int
+    | "eq_int" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_eq_int "eq_int")
     | "not" -> unary_primop (unary_smt "not")
-    | "lt" -> binary_primop_simple builtin_lt
-    | "lteq" -> binary_primop_simple builtin_lteq
-    | "gt" -> binary_primop_simple builtin_gt
-    | "gteq" -> binary_primop_simple builtin_gteq
+    | "lt" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_lt "lt")
+    | "lteq" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_lteq "lteq")
+    | "gt" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_gt "gt")
+    | "gteq" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_gteq "gteq")
     | "add_int" -> verified_only "add_int" Extraction.SmtInt.gen_add_int
     | "sub_int" -> verified_only "sub_int" Extraction.SmtInt.gen_sub_int
     | "mult_int" -> verified_only "mult_int" Extraction.SmtInt.gen_mult_int
