@@ -1980,7 +1980,7 @@ let pat_var (P_aux (paux, a)) =
       }
     ]} *)
 let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
-  let rewrite_fundef typquant (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
+  let rewrite_fundef ctor_typ_map (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
     (* let rec_clauses, clauses = List.partition is_funcl_rec clauses in *)
     let clauses, aux_funs =
       List.fold_left
@@ -1988,7 +1988,7 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
           let pat, guard, exp, annot = destruct_pexp pexp in
           match pat with
           | P_aux (P_app (ctor_id, args), pannot) | P_aux (P_tuple [P_aux (P_app (ctor_id, args), pannot)], _) -> (
-              let ctor_typq, ctor_typ = Env.get_union_id ctor_id env in
+              let ctor_typq, ctor_typ = Bindings.find ctor_id ctor_typ_map in
               let args = match args with [P_aux (P_tuple args, _)] -> args | _ -> args in
               let argstup_typ = tuple_typ (List.map typ_of_pat args) in
               let pannot' = swaptyp argstup_typ pannot in
@@ -2032,14 +2032,9 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
               List.filter (fun qi -> KOptSet.subset (kopts_of_quant_item qi) (kopts_of_typ args_typ)) ctor_typq
             in
             match ctor_typ with
-            | Typ_aux (Typ_fn ([Typ_aux (Typ_exist (kopts, nc, args_typ), _)], _), _) ->
+            | Typ_aux (Typ_exist (kopts, nc, args_typ), _) ->
                 (env_of exp, ctor_quants args_typ @ List.map mk_qi_kopt kopts @ [mk_qi_nc nc], args_typ, typ_of exp)
-            | Typ_aux (Typ_fn ([args_typ], _), _) -> (env_of exp, ctor_quants args_typ, args_typ, typ_of exp)
-            | _ ->
-                raise
-                  (Reporting.err_unreachable l __POS__
-                     ("Union constructor has non-function type: " ^ string_of_typ ctor_typ)
-                  )
+            | args_typ -> (env_of exp, ctor_quants args_typ, args_typ, typ_of exp)
           )
         | _ -> raise (Reporting.err_unreachable l __POS__ "rewrite_split_fun_constr_pats: empty auxiliary function")
       in
@@ -2061,81 +2056,94 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
     in
     (valdefs @ fundefs, List.map fst (Bindings.bindings aux_funs))
   in
-  let typquant =
-    List.fold_left
-      (fun tq def ->
-        match def with
-        | Def_aux (Def_val (VS_aux (VS_val_spec (TypSchm_aux (TypSchm_ts (tq, _), _), id, _), _)), _)
-          when string_of_id id = fun_name ->
-            tq
-        | _ -> tq
-      )
-      [] ast.defs
-  in
-  let defs, new_effect_info =
-    List.fold_right
-      (fun def (defs, effect_info) ->
-        match def with
-        | Def_aux (Def_fundef fundef, def_annot) when string_of_id (id_of_fundef fundef) = fun_name ->
-            let new_defs, new_ids = rewrite_fundef typquant fundef def_annot in
-            (new_defs @ defs, List.fold_left (Effects.copy_function_effect (id_of_fundef fundef)) effect_info new_ids)
-        | _ -> (def :: defs, effect_info)
-      )
-      ast.defs ([], effect_info)
-  in
 
-  (* If we have a call to execute(Clause(...)) we can directly
-     transform that to execute_Clause(...). This removes recursion
-     from when one execute clause is implemented in terms of another,
-     like RISC-V compressed instructions. *)
-  let optimize_split_call (f, args) =
-    match args with
-    | [E_aux (E_app (ctor_id, ctor_args), annot)]
-      when string_of_id f = fun_name && Env.is_union_constructor ctor_id (env_of_annot annot) -> (
-        match ctor_args with
-        | [E_aux (E_tuple ctor_args, _)] -> E_app (prepend_id (fun_name ^ "_") ctor_id, ctor_args)
-        | [ctor_arg] -> E_app (prepend_id (fun_name ^ "_") ctor_id, [ctor_arg])
-        | _ -> Reporting.unreachable (fst annot) __POS__ "Constructor with more than 1 argument found in split rewrite"
-      )
-    | _ -> E_app (f, args)
-  in
-  let optimize_exp = fold_exp { id_exp_alg with e_app = optimize_split_call } in
+  match
+    let tq, arg_typ =
+      match Env.get_val_spec_orig (mk_id fun_name) env with
+      | tq, Typ_aux (Typ_fn ([arg_typ], _), _) -> (tq, arg_typ)
+      | tq, Typ_aux (Typ_fn (arg_typs, _), l) -> (tq, Typ_aux (Typ_tuple arg_typs, l))
+      | _, Typ_aux (_, l) -> Reporting.unreachable l __POS__ ("Function " ^ fun_name ^ " has non-function type")
+    in
+    match Env.expand_synonyms env arg_typ with
+    | Typ_aux (Typ_app (typ_ctor, arg_typs), _) ->
+        let typ_tq, typ_ctors = Bindings.find typ_ctor (Env.get_variants env) in
+        let subst typ =
+          List.fold_left2 (fun typ kopt arg -> typ_subst (kopt_kid kopt) arg typ) typ (quant_kopts typ_tq) arg_typs
+        in
+        List.fold_left
+          (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, subst typ) m)
+          Bindings.empty typ_ctors
+    | _ -> raise Not_found
+  with
+  | exception _ -> (ast, effect_info, env)
+  | ctor_typ_map ->
+      let defs, new_effect_info =
+        List.fold_right
+          (fun def (defs, effect_info) ->
+            match def with
+            | Def_aux (Def_fundef fundef, def_annot) when string_of_id (id_of_fundef fundef) = fun_name ->
+                let new_defs, new_ids = rewrite_fundef ctor_typ_map fundef def_annot in
+                ( new_defs @ defs,
+                  List.fold_left (Effects.copy_function_effect (id_of_fundef fundef)) effect_info new_ids
+                )
+            | _ -> (def :: defs, effect_info)
+          )
+          ast.defs ([], effect_info)
+      in
 
-  let defs =
-    List.map
-      (fun def ->
-        match def with
-        | Def_aux (Def_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot) ->
-            Def_aux
-              ( Def_fundef
-                  (FD_aux
-                     ( FD_function
-                         ( r_o,
-                           t_o,
-                           List.map
-                             (fun (FCL_aux (FCL_funcl (id, Pat_aux (pexp, pann)), fannot)) ->
-                               match pexp with
-                               | Pat_exp (pat, exp) ->
-                                   FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, optimize_exp exp), pann)), fannot)
-                               | Pat_when (pat, guard, exp) ->
-                                   FCL_aux
-                                     ( FCL_funcl
-                                         (id, Pat_aux (Pat_when (pat, optimize_exp guard, optimize_exp exp), pann)),
-                                       fannot
-                                     )
-                             )
-                             clauses
-                         ),
-                       fdannot
-                     )
-                  ),
-                def_annot
-              )
-        | _ -> def
-      )
-      defs
-  in
-  ({ ast with defs }, new_effect_info, env)
+      (* If we have a call to execute(Clause(...)) we can directly
+       transform that to execute_Clause(...). This removes recursion
+       from when one execute clause is implemented in terms of another,
+       like RISC-V compressed instructions. *)
+      let optimize_split_call (f, args) =
+        match args with
+        | [E_aux (E_app (ctor_id, ctor_args), annot)]
+          when string_of_id f = fun_name && Env.is_union_constructor ctor_id (env_of_annot annot) -> (
+            match ctor_args with
+            | [E_aux (E_tuple ctor_args, _)] -> E_app (prepend_id (fun_name ^ "_") ctor_id, ctor_args)
+            | [ctor_arg] -> E_app (prepend_id (fun_name ^ "_") ctor_id, [ctor_arg])
+            | _ ->
+                Reporting.unreachable (fst annot) __POS__ "Constructor with more than 1 argument found in split rewrite"
+          )
+        | _ -> E_app (f, args)
+      in
+      let optimize_exp = fold_exp { id_exp_alg with e_app = optimize_split_call } in
+
+      let defs =
+        List.map
+          (fun def ->
+            match def with
+            | Def_aux (Def_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot) ->
+                Def_aux
+                  ( Def_fundef
+                      (FD_aux
+                         ( FD_function
+                             ( r_o,
+                               t_o,
+                               List.map
+                                 (fun (FCL_aux (FCL_funcl (id, Pat_aux (pexp, pann)), fannot)) ->
+                                   match pexp with
+                                   | Pat_exp (pat, exp) ->
+                                       FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, optimize_exp exp), pann)), fannot)
+                                   | Pat_when (pat, guard, exp) ->
+                                       FCL_aux
+                                         ( FCL_funcl
+                                             (id, Pat_aux (Pat_when (pat, optimize_exp guard, optimize_exp exp), pann)),
+                                           fannot
+                                         )
+                                 )
+                                 clauses
+                             ),
+                           fdannot
+                         )
+                      ),
+                    def_annot
+                  )
+            | _ -> def
+          )
+          defs
+      in
+      ({ ast with defs }, new_effect_info, env)
 
 let rewrite_undefined mwords env =
   let rewrite_e_aux (E_aux (e_aux, (l, _)) as exp) =
