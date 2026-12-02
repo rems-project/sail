@@ -221,6 +221,7 @@ end) : CONFIG = struct
     | CT_vector (CT_fbits n) | CT_fvector (_, CT_fbits n) -> CT_vector (CT_fbits n)
     | CT_fbits _ | CT_sbits _ -> CT_sbits 64
     | CT_tup ctyps -> CT_tup (List.map variant_arg_suprema ctyps)
+    | CT_variant _ as ctyp -> ctyp
     | ctyp -> ctyp_suprema ctyp
 
   (** Convert a sail type into a C-type. This function can be quite slow, because it uses ctx.local_env and SMT to
@@ -273,7 +274,8 @@ end) : CONFIG = struct
       )
     | Typ_app (id, [A_aux (A_nexp _, _); A_aux (A_typ typ, _)]) when string_of_id id = "vector" ->
         CT_vector (convert_typ ctx typ)
-    | Typ_app (id, [A_aux (A_typ typ, _)]) when string_of_id id = "register" -> CT_ref (convert_typ ctx typ)
+    | Typ_app (id, [A_aux (A_typ typ, _)]) when string_of_id id = "register" ->
+        CT_ref (ctyp_variant_suprema (convert_typ ctx typ))
     | Typ_id id when Bindings.mem id ctx.records -> CT_struct (id, [])
     | Typ_app (id, typ_args) when Bindings.mem id ctx.records ->
         let ctyp_args =
@@ -506,8 +508,16 @@ end) : CONFIG = struct
     | "vector_access", [v; AV_cval (n, _)] -> (
         match destruct_vector ctx.tc_env (aval_typ v) with
         | Some (_, elem_typ) -> (
+            (* The elements of a register vector can have a more general type than elem_typ. *)
+            let elem_ctyp = convert_typ ctx elem_typ in
+            let register_elem_differs =
+              match v with
+              | AV_id (_, Register _) -> not (ctyp_equal elem_ctyp (ctyp_variant_suprema elem_ctyp))
+              | _ -> false
+            in
             match cval_ctyp n with
-            | CT_fint 64 -> AE_app (Pure_extern (mk_id "fast_vector_access", Some elem_typ), args, typ)
+            | CT_fint 64 when not register_elem_differs ->
+                AE_app (Pure_extern (mk_id "fast_vector_access", Some elem_typ), args, typ)
             | _ -> no_change
           )
         | None -> no_change

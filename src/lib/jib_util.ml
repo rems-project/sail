@@ -619,12 +619,23 @@ let rec ctyp_suprema = function
      test/exec/stack_struct.sail) but it might be wrong to not call it
      for nested variants... *)
   | CT_struct (id, ctyps) -> CT_struct (id, ctyps)
-  | CT_variant (id, ctyps) -> CT_variant (id, ctyps)
+  (* A backend can give a variant narrower arguments. Widen them, so that each variant has one most general type. *)
+  | CT_variant (id, ctyps) -> CT_variant (id, List.map ctyp_suprema ctyps)
   | CT_vector ctyp -> CT_vector (ctyp_suprema ctyp)
   | CT_fvector (_, ctyp) -> CT_vector (ctyp_suprema ctyp)
   | CT_list ctyp -> CT_list (ctyp_suprema ctyp)
   | CT_ref ctyp -> CT_ref (ctyp_suprema ctyp)
   | CT_poly kid -> CT_poly kid
+
+(* Give each variant in a type its most general type, but keep the other types. A reference cannot be converted, so the
+   type of a register must not depend on how much the code that uses it knows about its type. *)
+let rec ctyp_variant_suprema = function
+  | CT_variant _ as ctyp -> ctyp_suprema ctyp
+  | CT_tup ctyps -> CT_tup (List.map ctyp_variant_suprema ctyps)
+  | CT_vector ctyp -> CT_vector (ctyp_variant_suprema ctyp)
+  | CT_fvector (n, ctyp) -> CT_fvector (n, ctyp_variant_suprema ctyp)
+  | CT_ref ctyp -> CT_ref (ctyp_variant_suprema ctyp)
+  | ctyp -> ctyp
 
 let merge_unifiers kid ctyp1 ctyp2 =
   if ctyp_equal ctyp1 ctyp2 then Some ctyp2

@@ -425,7 +425,7 @@ module Make (C : CONFIG) = struct
         | None ->
             Reporting.unreachable l __POS__ ("Failed to find a C-type for abstract type variable " ^ string_of_id id)
       )
-    | AV_ref (id, typ) -> ([], V_lit (V_ref id, CT_ref (ctyp_of_typ ctx (lvar_typ typ))), [])
+    | AV_ref (id, typ) -> ([], V_lit (V_ref id, CT_ref (ctyp_variant_suprema (ctyp_of_typ ctx (lvar_typ typ)))), [])
     | AV_lit (L_aux (L_string str, _), typ) -> ([], V_lit (V_string (String.escaped str), ctyp_of_typ ctx typ), [])
     | AV_lit (L_aux (L_num n, _), typ) when C.ignore_64 -> ([], V_lit (V_int n, ctyp_of_typ ctx typ), [])
     | AV_lit (L_aux (L_num n, _), typ) when Z.leq (min_int 64) n && Z.leq n (max_int 64) ->
@@ -605,6 +605,16 @@ module Make (C : CONFIG) = struct
         let gs = ngensym () in
         let mk_cons aval =
           let setup, cval, cleanup = compile_aval l ctx aval in
+          let setup, cval, cleanup =
+            if ctyp_equal (cval_ctyp cval) ctyp then (setup, cval, cleanup)
+            else (
+              let hd = ngensym () in
+              ( setup @ [idecl l ctyp hd; icopy l (CL_id (hd, ctyp)) cval],
+                V_id (hd, ctyp),
+                iclear ~loc:l ctyp hd :: cleanup
+              )
+            )
+          in
           setup
           @ [iextern l (CL_id (gs, CT_list ctyp)) (mk_id "sail_cons", [ctyp]) [cval; V_id (gs, CT_list ctyp)]]
           @ cleanup
@@ -1060,8 +1070,9 @@ module Make (C : CONFIG) = struct
     | AP_app (Constructor ctor, apat, variant_typ) -> (
         match ctyp with
         | CT_variant (var_id, args) ->
-            (* These should really be the same, something has gone wrong if they are not. *)
-            if not (ctyp_equal (cval_ctyp cval) (ctyp_of_typ ctx variant_typ)) then
+            (* These should really be the same, something has gone wrong if they are not. A variant in a list or a
+               register has its most general type, so compare the most general types. *)
+            if not (ctyp_equal (ctyp_suprema (cval_ctyp cval)) (ctyp_suprema (ctyp_of_typ ctx variant_typ))) then
               raise
                 (Reporting.err_general l
                    (Printf.sprintf "When compiling constructor pattern, %s should have the same type as %s"
@@ -2301,12 +2312,12 @@ module Make (C : CONFIG) = struct
     let ctx = { ctx with local_env = def_env; def_annot = Some def_annot } in
     match aux with
     | Def_register (Reg_aux (Reg (typ, id, None), _)) ->
-        let ctyp = ctyp_of_typ ctx typ in
+        let ctyp = ctyp_variant_suprema (ctyp_of_typ ctx typ) in
         ( Compiled [CDef_aux (CDef_register (name id, ctyp, []), def_annot)],
           { ctx with registers = Bindings.add id ctyp ctx.registers }
         )
     | Def_register (Reg_aux (Reg (typ, id, Some exp), _)) ->
-        let ctyp = ctyp_of_typ ctx typ in
+        let ctyp = ctyp_variant_suprema (ctyp_of_typ ctx typ) in
         let aexp = C.optimize_anf ctx (no_shadow (letbind_ids ctx) (anf exp)) in
         let setup, call, cleanup = compile_aexp ctx aexp in
         let instrs = setup @ [call (CL_id (name id, ctyp))] @ cleanup in
@@ -2766,7 +2777,10 @@ module Make (C : CONFIG) = struct
               if string_of_id id = "sail_cons" then (
                 match args with
                 | [hd_arg; tl_arg] ->
-                    let ctyp_arg = ctyp_suprema (cval_ctyp hd_arg) in
+                    (* Variants are specialized at this point, so use the element type of the list. *)
+                    let ctyp_arg =
+                      match cval_ctyp tl_arg with CT_list ctyp -> ctyp | _ -> ctyp_suprema (cval_ctyp hd_arg)
+                    in
                     if not (ctyp_equal (cval_ctyp hd_arg) ctyp_arg) then (
                       let gs = ngensym () in
                       let cast = [idecl l ctyp_arg gs; icopy l (CL_id (gs, ctyp_arg)) hd_arg] in
