@@ -876,3 +876,53 @@ Proof.
   destruct (resize_correct cfg env from to t e v Hcfg Hf Ht Ha Hv) as (e'' & cs' & Hr' & Hok).
   rewrite Hr in Hr'. by injection Hr' as -> ->.
 Qed.
+
+(** ** Proof automation *)
+
+From Ltac2 Require Import Ltac2.
+Set Default Proof Mode "Classic".
+
+(** A hypothesis [int_width cfg ct = Some m]. *)
+Ltac2 int_width_hyp (cfg : constr) (ct : constr) : constr option :=
+  find_hyp (fun hm tm =>
+    lazy_match! tm with
+    | int_width ?cfg' ?ct' = Some _ =>
+        if Bool.and (Constr.equal cfg cfg') (Constr.equal ct ct') then Some hm else None
+    | _ => None
+    end).
+
+(** The [arg_inv] and [sort_inv] rules for integers and fixed-width bitvectors. *)
+Ltac2 Set inv_rule as prev := fun h t =>
+  match prev h t with
+  | Some c => Some c
+  | None =>
+    lazy_match! t with
+    | arg_ok ?cfg ?env (CT_fbits ?n) ?e ?v => Some constr:(fbits_arg $cfg $env $n $e $v $h)
+    | has_sort ?env ?e (ctyp_sort _ (CT_fbits ?n)) => Some constr:(has_sort_bv $env $e $n $h)
+    | has_sort ?env ?e (SBitVec ?n) => Some constr:(has_sort_bv $env $e $n $h)
+    | arg_ok ?cfg ?env ?ct ?e ?v =>
+        match int_width_hyp cfg ct with
+        | Some hm => Some constr:(int_arg $cfg $env $ct _ $e $v $hm $h)
+        | None => None
+        end
+    | has_sort ?env ?e _ =>
+        (* Any sort that computes to a bitvector sort *)
+        Control.plus (fun () => Some constr:(has_sort_bv $env $e _ $h)) (fun _ => None)
+    | _ => None
+    end
+  end.
+
+(** The [gen_exec] rule for [resize], using [resize_total]. The
+intermediate type is taken from the hypothesis [subtyp to t]. *)
+Ltac resize_step :=
+  lazymatch goal with
+  | |- ∃ e cs, resize ?cfg ?from ?to ?x = Ok (e, cs) ∧ _ =>
+      let t := lazymatch goal with H : subtyp to ?t |- _ => t end in
+      let e := fresh "e" in let cs := fresh "cs" in
+      let Hg := fresh "Hg" in let Hwf := fresh "Hwf" in
+      destruct (resize_total cfg from to t x ltac:(first [exact I | assumption | done]) ltac:(assumption))
+        as (e & cs & Hg & Hwf);
+      exists e, cs; split; [exact Hg | split]
+  end.
+
+Ltac2 Set gen_exec_step as prev := fun () => Control.plus prev (fun _ => ltac1:(resize_step)).

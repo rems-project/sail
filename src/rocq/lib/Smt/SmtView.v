@@ -102,6 +102,13 @@ Proof.
   intros Hn (s & _ & [[Hv Hf] _]). destruct ct; simpl in *; try discriminate; injection Hn as <-; lia.
 Qed.
 
+(** The maximum length of a bitvector return type, or 0 if it is not one. *)
+Definition rt_max (cfg : config) (rt : ctyp) : N :=
+  match bits_max cfg rt with Some n => n | None => 0%N end.
+
+Lemma rt_max_spec cfg rt n : bits_max cfg rt = Some n → rt_max cfg rt = n.
+Proof. unfold rt_max. by intros ->. Qed.
+
 (** ** Views *)
 
 Definition view (cfg : config) (ct : ctyp) (K : N) (e : exp) : gen exp := resize cfg ct (CT_sbits K) e.
@@ -267,3 +274,60 @@ Proof.
     rewrite (eval_cmp env Bvsle _ _ J _ _ Hx' (eval_lit_Z env J K)). simpl.
     rewrite Hsx', lit_signed by (eapply in_signed_range_mono; [| apply signed_width_in_range]; lia). done.
 Qed.
+
+(** ** Proof automation *)
+
+From Ltac2 Require Import Ltac2.
+Set Default Proof Mode "Classic".
+
+(** The [gen_exec] rules for [view] and [project]. The result of viewing
+an argument [eN] is named [vN], with [HvN] for the view. *)
+Ltac2 view_name (x : constr) : string :=
+  match Constr.Unsafe.kind x with
+  | Constr.Unsafe.Var id =>
+      let s := Ident.to_string id in
+      let n := String.length s in
+      if Bool.and (Int.gt n 1) (String.equal (String.sub s 0 1) "e")
+      then String.app "v" (String.sub s 1 (Int.sub n 1))
+      else "v"
+  | _ => "v"
+  end.
+
+Ltac2 view_step () :=
+  lazy_match! goal with
+  | [ |- ∃ e cs, bind (view ?cfg ?ct ?k ?x) _ = Ok (e, cs) ∧ _ ] =>
+      let base := view_name x in
+      let v := Fresh.in_goal (Option.get (Ident.of_string base)) in
+      let hv := Fresh.in_goal (Option.get (Ident.of_string (String.app "H" base))) in
+      ltac1:(cfg ct k x v hv |-
+        destruct (view_total cfg ct k x ltac:(assumption)) as (v & hv & _); rewrite hv)
+        (Ltac1.of_constr cfg) (Ltac1.of_constr ct) (Ltac1.of_constr k) (Ltac1.of_constr x)
+        (Ltac1.of_ident v) (Ltac1.of_ident hv)
+  end.
+
+Ltac project_step :=
+  lazymatch goal with
+  | |- ∃ e cs, project ?cfg ?K ?rt ?x = Ok (e, cs) ∧ _ =>
+      let e := fresh "e" in let cs := fresh "cs" in
+      let Hg := fresh "Hg" in let Hwf := fresh "Hwf" in
+      destruct (project_total cfg K rt x ltac:(assumption)) as (e & cs & Hg & Hwf);
+      exists e, cs; split; [exact Hg | split]
+  end.
+
+Ltac2 Set gen_exec_step as prev := fun () =>
+  Control.plus prev (fun _ => Control.plus view_step (fun _ => ltac1:(project_step))).
+
+(** Proves [∀ n, bits_max cfg ct = Some n → (n ≤ K)%N], the condition for
+viewing [ct] at width [K], from the hypotheses about [bits_max]. *)
+Ltac bits_le_tac :=
+  let n := fresh "n" in let Hn := fresh "Hn" in
+  intros n Hn;
+  repeat match goal with K := _ |- _ => subst K end;
+  try rewrite (rt_max_spec _ _ _ Hn);
+  try match goal with
+      | H : bits_max ?c ?t = Some _ |- _ =>
+          lazymatch type of Hn with
+          | bits_max c t = Some _ => rewrite H in Hn; injection Hn as Hn; subst n
+          end
+      end;
+  lia.

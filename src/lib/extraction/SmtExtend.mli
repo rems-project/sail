@@ -14,8 +14,6 @@ val int_len_result :
   config -> ctyp -> Big_int_Z.big_int -> Big_int_Z.big_int -> exp -> exp ->
   exp gen
 
-val rt_max : config -> ctyp -> Big_int_Z.big_int
-
 val gen_ext :
   (Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp) ->
   (Big_int_Z.big_int -> exp -> exp -> Big_int_Z.big_int -> exp) -> generator

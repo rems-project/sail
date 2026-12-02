@@ -284,8 +284,7 @@ Section extract2.
     implements p gen_extract2.
   Proof.
     intros Hargs Hret Hsem. destruct Hsize as (Hls & Hll & Hss & Hsl).
-    eapply implements3; [exact Hargs |].
-    intros cfg ct1 ct2 ct3 rt e1 e2 e3 Hcfg H1 H2 H3 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     apply subtyp_bits_is_bits in H1, Hrt.
     destruct (is_bits_bits_max cfg ct1 H1) as (kx & Hkx).
     destruct (subtyp_int_width cfg ct2 H2) as (m1 & Hm1).
@@ -299,9 +298,9 @@ Section extract2.
       as (e & cs & Hg' & Hwf).
     exists e, cs. split; [done |]. split.
     - intros env Hs1 Hs2 Hs3.
-      destruct (view_sort cfg env ct1 K e1 v H1 Hv Hs1) as (l & c & He1).
-      destruct (int_has_sort cfg env ct2 m1 e2 Hm1 Hs2) as (x & Hx).
-      destruct (int_has_sort cfg env ct3 m2 e3 Hm2 Hs3) as (y & Hy).
+      sort_inv Hs1 as (l & c & He1).
+      sort_inv Hs2 as (x & Hx).
+      sort_inv Hs3 as (y & Hy).
       pose proof (eval_sbv_len env v K l c He1) as Hl.
       destruct (eval_lin_exp env start J _ _ m1 e2 m2 e3 l x y Hl Hx Hy) as (s & Hs & _).
       destruct (eval_lin_exp env len J _ _ m1 e2 m2 e3 l x y Hl Hx Hy) as (n & Hn & _).
@@ -309,11 +308,9 @@ Section extract2.
         as (z & Hz & _).
       eapply Hwf; [exact Hn | by eexists].
     - intros env a1 a2 a3 r Ha1 Ha2 Ha3 Hs Hvr.
-      destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite Hkx in Hn; injection Hn as <-; lia) Ha1)
-        as (v' & b & l & c & Hv1 & -> & He1 & Hlb & Hcb & Hb).
-      rewrite Hv in Hv1. injection Hv1 as <-.
-      destruct (int_arg cfg env ct2 m1 e2 a2 Hm1 Ha2) as (i & x & -> & Hx & Hsx & _).
-      destruct (int_arg cfg env ct3 m2 e3 a3 Hm2 Ha3) as (j & y & -> & Hy & Hsy & _).
+      arg_inv Ha1 as (b & l & c & -> & He1 & Hlb & Hcb & Hb).
+      arg_inv Ha2 as (i & x & -> & Hx & Hsx & _).
+      arg_inv Ha3 as (j & y & -> & Hy & Hsy & _).
       destruct (Hsem _ _ _ _ Hs) as (Hpre & ->).
       destruct (Hg b i j Hpre) as (Hlen0 & Hgn & Hgu).
       pose proof (eval_sbv_len env v K l c He1) as Hl.
@@ -329,7 +326,7 @@ Section extract2.
       destruct (eval_extract_contents env K J _ es en c s n (eval_sbv_contents env v K l c He1) Hs' Hn)
         as (z & Hz & Hzv).
       eapply int_len_result_ok; [done | done | | exact Hg' | exact Hn | | by eexists | | done].
-      + intros k Hk. subst K. rewrite (rt_max_spec cfg rt k Hk). lia.
+      + bits_le_tac.
       + rewrite Hsn, Hgn. lia.
       + intros Hle. exists z. split; [done |].
         rewrite Hzv, Hgu, Hcb, Hss', Hsn; [done |]. rewrite Hgn in Hle. lia.
@@ -360,7 +357,7 @@ Proof.
             (λ x hi lo, (0 <=? lo) && (lo <=? hi) && (hi <? PrimBits.width x))); [repeat split; cbn; lia || reflexivity | | done | done |].
   - extract_spec_tac. unfold PrimBits.subrange. split; [lia |]. split; [done |].
     apply extract_unsigned.
-  - intros x i j v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_vector_subrange_inc_correct : implements vector_subrange_inc_prim gen_vector_subrange_inc.
@@ -373,14 +370,14 @@ Proof.
     match goal with |- bv_wrap ?a ?b = bv_wrap ?c ?d =>
       replace a with c by (f_equal; lia); replace b with d by (repeat f_equal; try lia) end.
     reflexivity.
-  - intros x i j v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_slice_correct : implements slice_prim gen_slice.
 Proof.
   eapply (gen_extract2_correct _ _ (λ x n m, PrimBits.slice x n m) (λ x s n, 0 <=? n)); [repeat split; cbn; lia || reflexivity | | done | done |].
   - extract_spec_tac. unfold PrimBits.slice. split; [lia |]. split; [done |]. apply extract_unsigned.
-  - intros x i j v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_slice_inc_correct : implements slice_inc_prim gen_slice_inc.
@@ -394,7 +391,7 @@ Proof.
     match goal with |- bv_wrap ?a ?b = bv_wrap ?c ?d =>
       replace a with c by (f_equal; lia); replace b with d by (repeat f_equal; try lia) end.
     reflexivity.
-  - intros x i j v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 (** ** Accessing a single bit *)
@@ -428,8 +425,7 @@ Section access.
     implements p gen_access.
   Proof.
     intros Hargs Hret Hsem. destruct Hsize as (Hl3 & Hsm).
-    eapply implements2; [exact Hargs |].
-    intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     destruct rt; try contradiction. simpl in Hrt. subst n.
     apply subtyp_bits_is_bits in H1.
     destruct (is_bits_bits_max cfg ct1 H1) as (kx & Hkx).
@@ -454,16 +450,14 @@ Section access.
       exists s, (bv_extract 0 (0 - 0 + 1) (SmtExp.eval_binop Bvlshr c a)). split; [done |]. split; [exact Hex |].
       cbn [SmtExp.eval_binop]. rewrite bv_extract_unsigned, Z.shiftr_0_r, bv_shiftr_unsigned, Hav.
       rewrite shiftr_clamp_u by (pose proof (bv_unsigned_in_range K c); lia). done. }
-    do 2 eexists. split; [reflexivity |]. split.
+    gen_exec.
     - intros env Hs1 Hs2.
-      destruct (view_sort cfg env ct1 K e1 v H1 Hv Hs1) as (l & c & He1).
-      destruct (int_has_sort cfg env ct2 m e2 Hm Hs2) as (x & Hx).
+      sort_inv Hs1 as (l & c & He1).
+      sort_inv Hs2 as (x & Hx).
       destruct (Hbody env l c x He1 Hx) as (s & y & _ & Hy & _). by eapply fbits_wf.
     - intros env a1 a2 r Ha1 Ha2 Hs Hvr.
-      destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite Hkx in Hn; injection Hn as <-; lia) Ha1)
-        as (v' & b & l & c & Hv1 & -> & He1 & Hlb & Hcb & Hb).
-      rewrite Hv in Hv1. injection Hv1 as <-.
-      destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (i & x & -> & Hx & Hsx & _).
+      arg_inv Ha1 as (b & l & c & -> & He1 & Hlb & Hcb & Hb).
+      arg_inv Ha2 as (i & x & -> & Hx & Hsx & _).
       destruct (Hsem _ _ _ Hs) as (Hpre & ->).
       destruct (Hg b i Hpre) as (Hgn & Hgu).
       destruct (Hbody env l c x He1 Hx) as (s & y & Hs' & Hy & Hyv).
@@ -488,7 +482,7 @@ Proof.
     [repeat split; cbn; lia || reflexivity | | done | done |].
   - intros x i _. unfold PrimBits.access. split; [done |]. unfold bvn_unsigned. simpl.
     by rewrite bv_extract_unsigned, of_to_N.
-  - intros x i v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_vector_access_inc_correct : implements vector_access_inc_prim gen_vector_access_inc.
@@ -497,7 +491,7 @@ Proof.
     [repeat split; cbn; lia || reflexivity | | done | done |].
   - intros x i _. unfold PrimBits.access_inc, PrimBits.access, PrimBits.width. split; [done |].
     unfold bvn_unsigned. simpl. by rewrite bv_extract_unsigned, of_to_N.
-  - intros x i v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 (** ** Updating bits *)
@@ -642,19 +636,16 @@ Section update.
       exists sv, l', z. done. }
     split.
     - intros env Hs1 Hs2 Hs3 Hs4. apply Hpwf.
-      destruct (view_sort cfg env ct1 K e1 vx H1 Hvx Hs1) as (lx & cx & Hx).
-      destruct (view_sort cfg env ct4 K e4 vy H4 Hvy Hs4) as (ly & cy & Hy).
-      destruct (int_has_sort cfg env ct2 m1 e2 Hm1 Hs2) as (a & Ha).
-      destruct (int_has_sort cfg env ct3 m2 e3 Hm2 Hs3) as (b & Hb').
+      sort_inv Hs1 as (lx & cx & Hx).
+      sort_inv Hs4 as (ly & cy & Hy).
+      sort_inv Hs2 as (a & Ha).
+      sort_inv Hs3 as (b & Hb').
       destruct (Hb env lx cx ly cy a b Hx Hy Ha Hb') as (sv & l' & z & _ & Hm & _). by eexists.
     - intros env x i j y Ha1 Ha2 Ha3 Ha4 Hpre Hv.
-      destruct (view_arg cfg env ct1 K e1 _ Hcfg H1 ltac:(intros ? Hn; rewrite Hkx in Hn; injection Hn as <-; lia) Ha1)
-        as (vx' & x' & lx & cx & Hvx' & [= <-] & Hx & Hlx & Hcx & HxK).
-      destruct (view_arg cfg env ct4 K e4 _ Hcfg H4 ltac:(intros ? Hn; rewrite Hky in Hn; injection Hn as <-; lia) Ha4)
-        as (vy' & y' & ly & cy & Hvy' & [= <-] & Hy & Hly & Hcy & HyK).
-      rewrite Hvx in Hvx'. injection Hvx' as <-. rewrite Hvy in Hvy'. injection Hvy' as <-.
-      destruct (int_arg cfg env ct2 m1 e2 _ Hm1 Ha2) as (? & a & [= <-] & Ha & Hsa & _).
-      destruct (int_arg cfg env ct3 m2 e3 _ Hm2 Ha3) as (? & b & [= <-] & Hb' & Hsb & _).
+      arg_inv Ha1 as (x' & lx & cx & [= <-] & Hx & Hlx & Hcx & HxK).
+      arg_inv Ha4 as (y' & ly & cy & [= <-] & Hy & Hly & Hcy & HyK).
+      arg_inv Ha2 as (? & a & [= <-] & Ha & Hsa & _).
+      arg_inv Ha3 as (? & b & [= <-] & Hb' & Hsb & _).
       destruct (Hg x i j y Hpre) as (Hs0 & Hgn & Hgu).
       destruct (Hb env lx cx ly cy a b Hx Hy Ha Hb') as (sv & l' & z & Hs & Hm & Hul' & Hsv & Hzv).
       rewrite Hlx, Hsa, Hsb in Hsv.
@@ -694,8 +685,7 @@ Theorem gen_update_subrange_gen_correct (low : lin) g pre p :
   implements p (gen_update_subrange_gen low).
 Proof.
   intros Hsize Hg Hargs Hret Hsem.
-  eapply implements4; [exact Hargs |].
-  intros cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4 Hcfg H1 H2 H3 H4 Hrt. rewrite Hret in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1, H4, Hrt.
   destruct (subtyp_int_width cfg ct2 H2) as (m1 & Hm1).
   destruct (subtyp_int_width cfg ct3 H3) as (m2 & Hm2).
@@ -708,8 +698,8 @@ Proof.
   { destruct Ha1 as (? & _ & [[Hval _] _]). destruct ct1, a1; simpl in *; try discriminate; try contradiction; eauto. }
   assert (∃ y, a4 = V_bitvector y) as [y ->].
   { destruct Ha4 as (? & _ & [[Hval _] _]). destruct ct4, a4; simpl in *; try discriminate; try contradiction; eauto. }
-  destruct (int_arg cfg env ct2 m1 e2 a2 Hm1 Ha2) as (i & ? & -> & _).
-  destruct (int_arg cfg env ct3 m2 e3 a3 Hm2 Ha3) as (j & ? & -> & _).
+  arg_inv Ha2 as (i & ? & -> & _).
+  arg_inv Ha3 as (j & ? & -> & _).
   destruct (Hsem _ _ _ _ _ Hs) as (Hpre & ->). by apply Hok.
 Qed.
 
@@ -739,8 +729,7 @@ Theorem gen_update_bit_gen_correct (low : lin) g pre p :
   implements p (gen_update_bit_gen low).
 Proof.
   intros Hsize Hg Hargs Hret Hsem.
-  eapply implements3; [exact Hargs |].
-  intros cfg ct1 ct2 ct3 rt e1 e2 e3 Hcfg H1 H2 H3 Hrt. rewrite Hret in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1, Hrt.
   assert (H3' : is_bits ct3 = true) by (destruct ct3; simpl in *; done).
   destruct (subtyp_int_width cfg ct2 H2) as (m & Hm).
@@ -756,7 +745,7 @@ Proof.
     { destruct Ha1 as (? & _ & [[Hval _] _]). destruct ct1, a1; simpl in *; try discriminate; try contradiction; eauto. }
     assert (∃ y, a3 = V_bitvector y) as [y ->].
     { destruct Ha3 as (? & _ & [[Hval _] _]). destruct ct3, a3; simpl in *; try discriminate; try contradiction; eauto. }
-    destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (i & ? & -> & _).
+    arg_inv Ha2 as (i & ? & -> & _).
     destruct (Hsem _ _ _ _ Hs) as (Hpre & ->).
     apply (Hok env x i i y); [done | done | done | done | | done].
     by rewrite Z.eqb_refl.
@@ -782,7 +771,7 @@ Proof.
     unfold PrimBits.width in *.
     destruct (update_subrange_spec x y i j ltac:(lia)) as (Hn & Hu).
     split; [lia |]. split; [done | done].
-  - intros x i j y v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_vector_update_subrange_inc_correct :
@@ -799,7 +788,7 @@ Proof.
     unfold PrimBits.update_subrange_inc, PrimBits.width in *.
     destruct (update_subrange_spec x y (Z.of_N (bvn_n x) - 1 - i) (Z.of_N (bvn_n x) - 1 - j) ltac:(lia)) as (Hn & Hu).
     split; [lia |]. split; [done | done].
-  - intros x i j y v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_vector_update_correct : implements vector_update_prim gen_vector_update.
@@ -810,7 +799,7 @@ Proof.
     unfold PrimBits.set_slice, PrimBits.width in *.
     destruct (update_subrange_spec x y (i + Z.of_N (bvn_n y) - 1) i ltac:(lia)) as (Hn & Hu).
     split; [lia |]. split; [done | done].
-  - intros x i y v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 Theorem gen_vector_update_inc_correct : implements vector_update_inc_prim gen_vector_update_inc.
@@ -822,7 +811,7 @@ Proof.
     destruct (update_subrange_spec x y (Z.of_N (bvn_n x) - 1 - i + Z.of_N (bvn_n y) - 1) (Z.of_N (bvn_n x) - 1 - i)
                 ltac:(lia)) as (Hn & Hu).
     split; [lia |]. split; [done | done].
-  - intros x i y v H. simpl in H. unfold when in H. case_match; [| discriminate]. by injection H as <-.
+  - solve_sem.
 Qed.
 
 (** ** Replication *)
@@ -929,8 +918,7 @@ Definition gen_replicate_bits : generator := λ cfg cts rt es,
 
 Theorem gen_replicate_bits_correct : implements replicate_bits_prim gen_replicate_bits.
 Proof.
-  eapply implements2; [reflexivity |].
-  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1, Hrt.
   destruct (is_bits_bits_max cfg ct1 H1) as (kx & Hkx).
   destruct (subtyp_int_width cfg ct2 H2) as (m & Hm).
@@ -971,17 +959,14 @@ Proof.
     unfold bv_wrap at 2. unfold bv_modulus. rewrite Z2N.id by lia. reflexivity. }
   exists e, cs. split; [done |]. split.
   - intros env Hs1 Hs2.
-    destruct (view_sort cfg env ct1 K e1 v H1 Hv Hs1) as (l & c & He1).
-    destruct (int_has_sort cfg env ct2 m e2 Hm Hs2) as (x & Hx).
+    sort_inv Hs1 as (l & c & He1).
+    sort_inv Hs2 as (x & Hx).
     destruct (Hev env l c x He1 Hx) as (ln & z & Hln & Hz & _).
     eapply Hwf; [exact Hln | by eexists].
   - intros env a1 a2 r Ha1 Ha2 Hs Hvr.
-    destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite Hkx in Hn; injection Hn as <-; lia) Ha1)
-      as (v' & b & l & c & Hv1 & -> & He1 & Hlb & Hcb & Hb).
-    rewrite Hv in Hv1. injection Hv1 as <-.
-    destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (n & x & -> & Hx & Hsx & _).
-    simpl in Hs. unfold when in Hs. destruct (Z.leb_spec 0 n) as [Hn0 | Hn0]; [| discriminate].
-    injection Hs as <-.
+    arg_inv Ha1 as (b & l & c & -> & He1 & Hlb & Hcb & Hb).
+    arg_inv Ha2 as (n & x & -> & Hx & Hsx & _).
+    sem_inv Hs. bool_to_prop. rename Hpre into Hn0.
     unfold PrimBits.replicate_bits, PrimBits.zeros in *. change (Z.to_N 0) with 0%N in *.
     destruct (replicate_aux_spec (Z.to_nat n) b (bv_0 0)) as (Hgn & Hgu).
     simpl in Hgn, Hgu.
@@ -1012,7 +997,7 @@ Proof.
     assert (HgnZ : Z.of_N (bvn_n (PrimBits.replicate_bits_aux (Z.to_nat n) b (bv_0 0))) = L * n).
     { rewrite Hgn. rewrite N2Z.inj_add, N2Z.inj_mul, nat_N_Z, Z2Nat.id by lia. subst L. lia. }
     eapply int_len_result_ok; [done | done | | exact Hg | exact Hln | | by eexists | | done].
-    + intros k Hk. subst K. rewrite (rt_max_spec cfg rt k Hk). lia.
+    + bits_le_tac.
     + by rewrite Hsln, HgnZ.
     + intros Hle. exists z. split; [done |].
       apply N2Z.inj_le in Hle. rewrite HgnZ in Hle. rewrite Hzv by lia.

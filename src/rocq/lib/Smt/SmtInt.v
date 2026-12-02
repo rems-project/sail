@@ -156,6 +156,24 @@ Lemma int_has_sort cfg env ct n e :
   ∃ x : bv n, eval env e = Some (Bv n x).
 Proof. intros Hn Hs. rewrite (int_width_sort _ _ _ Hn) in Hs. by apply has_sort_bv. Qed.
 
+From Ltac2 Require Import Ltac2.
+Set Default Proof Mode "Classic".
+
+(** The [sort_inv] rule for integers. *)
+Ltac2 Set inv_rule as prev := fun h t =>
+  match prev h t with
+  | Some c => Some c
+  | None =>
+    lazy_match! t with
+    | has_sort ?env ?e (ctyp_sort ?cfg ?ct) =>
+        match int_width_hyp cfg ct with
+        | Some hm => Some constr:(int_has_sort $cfg $env $ct _ $e $hm $h)
+        | None => None
+        end
+    | _ => None
+    end
+  end.
+
 Lemma fint_arg_ok cfg env w e (z : bv w) r :
   eval env e = Some (Bv w z) →
   bv_signed z = r →
@@ -242,20 +260,16 @@ Section int2.
          valid rt (V_int (f i1 i2)) →
          result_ok cfg env rt e cs (V_int (f i1 i2))).
   Proof.
-    intros Hcfg Hm1 Hm2 Hrt w.
-    destruct (resize_total cfg (CT_fint w) rt ST_int (op w (cast_int m1 w e1) (cast_int m2 w e2)) I Hrt)
-      as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
+    intros Hcfg Hm1 Hm2 Hrt w. gen_exec.
     - intros env Hs1 Hs2. apply Hwf.
-      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
-      destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (y & Hy).
+      sort_inv Hs1 as (x & Hx). sort_inv Hs2 as (y & Hy).
       destruct (eval_cast_int env m1 w e1 x Hx) as (x' & Hx' & _).
       destruct (eval_cast_int env m2 w e2 y Hy) as (y' & Hy' & _).
       destruct (Hop env w _ _ x' y' Hx' Hy') as (z & Hz & _).
       by eexists.
     - intros env i1 i2 Ha1 Ha2 Hv.
-      destruct (int_arg cfg env ct1 m1 e1 _ Hm1 Ha1) as (? & x & [= <-] & Hx & Hsx & _ & Hr1).
-      destruct (int_arg cfg env ct2 m2 e2 _ Hm2 Ha2) as (? & y & [= <-] & Hy & Hsy & _ & Hr2).
+      arg_inv Ha1 as (? & x & [= <-] & Hx & Hsx & _ & Hr1).
+      arg_inv Ha2 as (? & y & [= <-] & Hy & Hsy & _ & Hr2).
       destruct (Hw m1 m2 i1 i2) as (Hle1 & Hle2 & Hr).
       destruct (eval_cast_int_range env m1 w e1 x Hx) as (x' & Hx' & Hsx');
         [subst; eapply in_signed_range_mono; [exact Hle1 | done] |].
@@ -275,8 +289,7 @@ Section int2.
     implements p gen_int2.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements2; [exact Hargs |].
-    intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
     destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
     (* Arguments are integers *)
@@ -284,8 +297,8 @@ Section int2.
       arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 → p.(prim_sem) [v1; v2] = Some v →
       ∃ i1 i2, v1 = V_int i1 ∧ v2 = V_int i2 ∧ v = V_int (f i1 i2)).
     { intros env v1 v2 v Ha1 Ha2 Hs.
-      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & ? & -> & _).
-      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & ? & -> & _).
+      arg_inv Ha1 as (i1 & ? & -> & _).
+      arg_inv Ha2 as (i2 & ? & -> & _).
       exists i1, i2. eauto. }
     pose proof (gen_int2_wide cfg ct1 ct2 rt e1 e2 m1 m2 Hcfg Hm1 Hm2 Hrt) as Hwide.
     unfold gen_int2. rewrite Hm1, Hm2.
@@ -296,10 +309,7 @@ Section int2.
                 result_wf cfg env rt e cs) ∧
         (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
            p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-    { intros c1 c2 -> ->.
-      destruct (resize_total cfg (CT_constant (f c1 c2)) rt ST_int (lit (signed_width (f c1 c2)) (f c1 c2)) I Hrt)
-        as (e & cs & Hg & Hwf).
-      exists e, cs. split; [done |]. split.
+    { intros c1 c2 -> ->. gen_exec.
       - intros env _ _. apply Hwf. by eapply has_sort_Bv; [apply eval_lit_Z |].
       - intros env v1 v2 v Ha1 Ha2 Hs Hv.
         destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->).
@@ -307,13 +317,8 @@ Section int2.
         eapply (resize_ok cfg env (CT_constant (f c1 c2)) rt ST_int); [done | done | done | exact Hg | | done].
         apply const_arg_ok. }
     (* The working-width path, as a generator result *)
-    assert (Hwide' :
-      let w := wfn m1 m2 in
-      ∃ e cs, resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-                result_wf cfg env rt e cs) ∧
-        (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-           p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
+    gen_path (let w := wfn m1 m2 in resize cfg (CT_fint w) rt (op w (cast_int m1 w e1) (cast_int m2 w e2)))
+      as Hwide'.
     { destruct Hwide as (e & cs & Hg & Hwf & Hok). exists e, cs. split; [done |]. split; [done |].
       intros env v1 v2 v Ha1 Ha2 Hs Hv.
       destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->). by apply Hok. }
@@ -324,18 +329,18 @@ Section int2.
                 result_wf cfg env rt e cs) ∧
         (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
            p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-    { intros n -> Hr. do 2 eexists. split; [reflexivity |]. split.
+    { intros n -> Hr. gen_exec.
       - intros env Hs1 Hs2. split; [| constructor].
-        destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
-        destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (y & Hy).
+        sort_inv Hs1 as (x & Hx).
+        sort_inv Hs2 as (y & Hy).
         destruct (eval_cast_int env m1 n e1 x Hx) as (x' & Hx' & _).
         destruct (eval_cast_int env m2 n e2 y Hy) as (y' & Hy' & _).
         destruct (Hop env n _ _ x' y' Hx' Hy') as (z & Hz & _).
         by eexists.
       - intros env v1 v2 v Ha1 Ha2 Hs Hv.
         destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->).
-        destruct (int_arg cfg env ct1 m1 e1 _ Hm1 Ha1) as (? & x & [= <-] & Hx & Hsx & _).
-        destruct (int_arg cfg env ct2 m2 e2 _ Hm2 Ha2) as (? & y & [= <-] & Hy & Hsy & _).
+        arg_inv Ha1 as (? & x & [= <-] & Hx & Hsx & _).
+        arg_inv Ha2 as (? & y & [= <-] & Hy & Hsy & _).
         destruct (eval_cast_int env m1 n e1 x Hx) as (x' & Hx' & Hsx').
         destruct (eval_cast_int env m2 n e2 y Hy) as (y' & Hy' & Hsy').
         destruct (Hop env n _ _ x' y' Hx' Hy') as (z & Hz & Hsz).
@@ -393,30 +398,23 @@ Section int1.
     implements p gen_int1.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements1; [exact Hargs |].
-    intros cfg ct1 rt e1 Hcfg H1 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     destruct (subtyp_int_width cfg ct1 H1) as (m & Hm).
     assert (Hval : ∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v →
       ∃ i, v1 = V_int i ∧ v = V_int (f i)).
-    { intros env v1 v Ha Hs. destruct (int_arg cfg env ct1 m e1 v1 Hm Ha) as (i & ? & -> & _). eauto. }
+    { intros env v1 v Ha Hs. arg_inv Ha as (i & ? & -> & _). eauto. }
     unfold gen_int1. rewrite Hm.
     (* The working-width path *)
-    assert (Hwide :
-      let w := wfn m in
-      ∃ e cs, resize cfg (CT_fint w) rt (op w (cast_int m w e1)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-        (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
-           result_ok cfg env rt e cs v)).
-    { intros w.
-      destruct (resize_total cfg (CT_fint w) rt ST_int (op w (cast_int m w e1)) I Hrt) as (e & cs & Hg & Hwf).
-      exists e, cs. split; [done |]. split.
+    set (w := wfn m).
+    gen_path (resize cfg (CT_fint w) rt (op w (cast_int m w e1))) as Hwide.
+    { gen_exec.
       - intros env Hs. apply Hwf.
-        destruct (int_has_sort cfg env ct1 m e1 Hm Hs) as (x & Hx).
+        sort_inv Hs as (x & Hx).
         destruct (eval_cast_int env m w e1 x Hx) as (x' & Hx' & _).
         destruct (Hop env w _ x' Hx') as (z & Hz & _). by eexists.
       - intros env v1 v Ha Hs Hv.
         destruct (Hval env v1 v Ha Hs) as (i & -> & ->).
-        destruct (int_arg cfg env ct1 m e1 _ Hm Ha) as (? & x & [= <-] & Hx & Hsx & _ & Hr).
+        arg_inv Ha as (? & x & [= <-] & Hx & Hsx & _ & Hr).
         destruct (Hw m i) as (Hle & Hfr).
         destruct (eval_cast_int_range env m w e1 x Hx) as (x' & Hx' & Hsx');
           [subst; eapply in_signed_range_mono; [exact Hle | done] |].
@@ -430,14 +428,14 @@ Section int1.
         (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
         (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
            result_ok cfg env rt e cs v)).
-    { intros n -> Hr. do 2 eexists. split; [reflexivity |]. split.
+    { intros n -> Hr. gen_exec.
       - intros env Hs. split; [| constructor].
-        destruct (int_has_sort cfg env ct1 m e1 Hm Hs) as (x & Hx).
+        sort_inv Hs as (x & Hx).
         destruct (eval_cast_int env m n e1 x Hx) as (x' & Hx' & _).
         destruct (Hop env n _ x' Hx') as (z & Hz & _). by eexists.
       - intros env v1 v Ha Hs Hv.
         destruct (Hval env v1 v Ha Hs) as (i & -> & ->).
-        destruct (int_arg cfg env ct1 m e1 _ Hm Ha) as (? & x & [= <-] & Hx & Hsx & _).
+        arg_inv Ha as (? & x & [= <-] & Hx & Hsx & _).
         destruct (eval_cast_int env m n e1 x Hx) as (x' & Hx' & Hsx').
         destruct (Hop env n _ x' Hx') as (z & Hz & Hsz).
         rewrite Hsx', Hsx, (Hring Hr) in Hsz.
@@ -446,9 +444,7 @@ Section int1.
         rewrite Hsz. by apply bv_swrap_small. }
     destruct ct1; try discriminate.
     (* Constant: fold *)
-    3: { destruct (resize_total cfg (CT_constant (f c)) rt ST_int (lit (signed_width (f c)) (f c)) I Hrt)
-           as (e & cs & Hg & Hwf).
-         exists e, cs. split; [done |]. split.
+    3: { gen_exec.
          - intros env _. apply Hwf. by eapply has_sort_Bv; [apply eval_lit_Z |].
          - intros env v1 v Ha Hs Hv.
            destruct (Hval env v1 v Ha Hs) as (i & -> & ->).
@@ -493,8 +489,7 @@ Section int_cmp.
     implements p gen_int_cmp.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements2; [exact Hargs |].
-    intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     destruct rt; try contradiction.
     destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
     destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
@@ -502,30 +497,26 @@ Section int_cmp.
       arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 → p.(prim_sem) [v1; v2] = Some v →
       ∃ i1 i2, v1 = V_int i1 ∧ v2 = V_int i2 ∧ v = V_bool (f i1 i2)).
     { intros env v1 v2 v Ha1 Ha2 Hs.
-      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & ? & -> & _).
-      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & ? & -> & _).
+      arg_inv Ha1 as (i1 & ? & -> & _).
+      arg_inv Ha2 as (i2 & ? & -> & _).
       exists i1, i2. eauto. }
     assert (Hbool : ∀ env e b, eval env e = Some (Bool b) →
       ∃ s, eval env e = Some s ∧ repr cfg CT_bool s (V_bool b)).
     { intros env e b He. exists (Bool b). split; [done |]. split; [split; exact I | done]. }
     (* The general path *)
-    assert (Hgen : let w := N.max m1 m2 in
-      ∃ e cs, ret (op (cast_int m1 w e1) (cast_int m2 w e2)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-                result_wf cfg env CT_bool e cs) ∧
-        (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-           p.(prim_sem) [v1; v2] = Some v → valid CT_bool v → result_ok cfg env CT_bool e cs v)).
-    { intros w. do 2 eexists. split; [reflexivity |]. split.
+    set (w := N.max m1 m2).
+    gen_path (ret (op (cast_int m1 w e1) (cast_int m2 w e2))) as Hgen.
+    { gen_exec.
       - intros env Hs1 Hs2. split; [| constructor].
-        destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
-        destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (y & Hy).
+        sort_inv Hs1 as (x & Hx).
+        sort_inv Hs2 as (y & Hy).
         destruct (eval_cast_int env m1 w e1 x Hx) as (x' & Hx' & _).
         destruct (eval_cast_int env m2 w e2 y Hy) as (y' & Hy' & _).
         eexists. split; [exact (Hop env w _ _ x' y' Hx' Hy') | done].
       - intros env v1 v2 v Ha1 Ha2 Hs Hv.
         destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->).
-        destruct (int_arg cfg env ct1 m1 e1 _ Hm1 Ha1) as (? & x & [= <-] & Hx & Hsx & _ & Hr1).
-        destruct (int_arg cfg env ct2 m2 e2 _ Hm2 Ha2) as (? & y & [= <-] & Hy & Hsy & _ & Hr2).
+        arg_inv Ha1 as (? & x & [= <-] & Hx & Hsx & _ & Hr1).
+        arg_inv Ha2 as (? & y & [= <-] & Hy & Hsy & _ & Hr2).
         destruct (eval_cast_int_range env m1 w e1 x Hx) as (x' & Hx' & Hsx');
           [subst; eapply in_signed_range_mono; [| exact Hr1]; lia |].
         destruct (eval_cast_int_range env m2 w e2 y Hy) as (y' & Hy' & Hsy');
@@ -535,7 +526,7 @@ Section int_cmp.
     unfold gen_int_cmp. rewrite Hm1, Hm2.
     destruct ct1, ct2; try discriminate; try exact Hgen.
     (* Both constants: fold *)
-    do 2 eexists. split; [reflexivity |]. split.
+    gen_exec.
     - intros env _ _. split; [by eexists | constructor].
     - intros env v1 v2 v Ha1 Ha2 Hs Hv.
       destruct (Hval env v1 v2 v Ha1 Ha2 Hs) as (i1 & i2 & -> & -> & ->).
@@ -664,38 +655,35 @@ Definition gen_lteq := gen_int_cmp Z.leb (Cmp Bvsle).
 Definition gen_gt := gen_int_cmp Z.gtb (λ e1 e2, Cmp Bvslt e2 e1).
 Definition gen_gteq := gen_int_cmp Z.geb (λ e1 e2, Cmp Bvsle e2 e1).
 
-Ltac sem_tac := intros ? ? ? H; simpl in H; by injection H as <-.
-Ltac sem1_tac := intros ? ? H; simpl in H; by injection H as <-.
-
 Theorem gen_add_int_correct : implements add_int_prim gen_add_int.
 Proof.
-  apply gen_int2_correct; [exact op_add | exact width_add_spec | intros _; exact ring_add | done | done | sem_tac].
+  apply gen_int2_correct; [exact op_add | exact width_add_spec | intros _; exact ring_add | done | done | solve_sem].
 Qed.
 
 Theorem gen_sub_int_correct : implements sub_int_prim gen_sub_int.
 Proof.
-  apply gen_int2_correct; [exact op_sub | exact width_sub_spec | intros _; exact ring_sub | done | done | sem_tac].
+  apply gen_int2_correct; [exact op_sub | exact width_sub_spec | intros _; exact ring_sub | done | done | solve_sem].
 Qed.
 
 Theorem gen_neg_int_correct : implements neg_int_prim gen_neg_int.
 Proof.
-  apply gen_int1_correct; [exact op_neg | exact width_neg_spec | intros _; exact ring_neg | done | done | sem1_tac].
+  apply gen_int1_correct; [exact op_neg | exact width_neg_spec | intros _; exact ring_neg | done | done | solve_sem].
 Qed.
 
 Theorem gen_eq_int_correct : implements eq_int_prim gen_eq_int.
-Proof. apply gen_int_cmp_correct; [exact cmp_eq | done | done | sem_tac]. Qed.
+Proof. apply gen_int_cmp_correct; [exact cmp_eq | done | done | solve_sem]. Qed.
 
 Theorem gen_lt_correct : implements lt_prim gen_lt.
-Proof. apply gen_int_cmp_correct; [exact cmp_lt | done | done | sem_tac]. Qed.
+Proof. apply gen_int_cmp_correct; [exact cmp_lt | done | done | solve_sem]. Qed.
 
 Theorem gen_lteq_correct : implements lteq_prim gen_lteq.
-Proof. apply gen_int_cmp_correct; [exact cmp_lteq | done | done | sem_tac]. Qed.
+Proof. apply gen_int_cmp_correct; [exact cmp_lteq | done | done | solve_sem]. Qed.
 
 Theorem gen_gt_correct : implements gt_prim gen_gt.
-Proof. apply gen_int_cmp_correct; [exact cmp_gt | done | done | sem_tac]. Qed.
+Proof. apply gen_int_cmp_correct; [exact cmp_gt | done | done | solve_sem]. Qed.
 
 Theorem gen_gteq_correct : implements gteq_prim gen_gteq.
-Proof. apply gen_int_cmp_correct; [exact cmp_gteq | done | done | sem_tac]. Qed.
+Proof. apply gen_int_cmp_correct; [exact cmp_gteq | done | done | solve_sem]. Qed.
 
 (** ** Multiplication, absolute value, maximum and minimum, natural subtraction *)
 
@@ -825,25 +813,22 @@ Definition gen_max_int := gen_int2 PrimInt.max_int max_op (λ m1 m2, N.max m1 m2
 Definition gen_min_int := gen_int2 PrimInt.min_int min_op (λ m1 m2, N.max m1 m2) false.
 Definition gen_sub_nat := gen_int2 PrimInt.sub_nat sub_nat_op (λ m1 m2, N.max m1 m2 + 1)%N false.
 
-(** Specifications with a precondition: the result is [f a b] whenever defined. *)
-Ltac sem_pre_tac := intros ? ? ? H; simpl in H; unfold when in H; case_match; [by injection H as <- | discriminate].
-
 Theorem gen_mult_int_correct : implements mult_int_prim gen_mult_int.
 Proof.
-  apply gen_int2_correct; [exact op_mul | exact width_mul_spec | intros _; exact ring_mul | done | done | sem_tac].
+  apply gen_int2_correct; [exact op_mul | exact width_mul_spec | intros _; exact ring_mul | done | done | solve_sem].
 Qed.
 
 Theorem gen_abs_int_correct : implements abs_int_prim gen_abs_int.
-Proof. apply gen_int1_correct; [exact op_abs | exact width_abs_spec | done | done | done | sem1_tac]. Qed.
+Proof. apply gen_int1_correct; [exact op_abs | exact width_abs_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_max_int_correct : implements max_int_prim gen_max_int.
-Proof. apply gen_int2_correct; [exact op_max | exact width_max_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_max | exact width_max_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_min_int_correct : implements min_int_prim gen_min_int.
-Proof. apply gen_int2_correct; [exact op_min | exact width_min_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_min | exact width_min_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_sub_nat_correct : implements sub_nat_prim gen_sub_nat.
-Proof. apply gen_int2_correct; [exact op_sub_nat | exact width_sub_nat_spec | done | done | done | sem_pre_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_sub_nat | exact width_sub_nat_spec | done | done | done | solve_sem]. Qed.
 
 (** ** Division *)
 
@@ -1097,16 +1082,16 @@ Definition gen_ediv_int := gen_int2 PrimInt.ediv_int ediv_op (λ m1 m2, N.max m1
 Definition gen_emod_int := gen_int2 PrimInt.emod_int emod_op (λ m1 m2, N.max m1 m2) false.
 
 Theorem gen_tdiv_int_correct : implements tdiv_int_prim gen_tdiv_int.
-Proof. apply gen_int2_correct; [exact op_tdiv | exact width_tdiv_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_tdiv | exact width_tdiv_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_tmod_int_correct : implements tmod_int_prim gen_tmod_int.
-Proof. apply gen_int2_correct; [exact op_tmod | exact width_tmod_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_tmod | exact width_tmod_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_ediv_int_correct : implements ediv_int_prim gen_ediv_int.
-Proof. apply gen_int2_correct; [exact op_ediv | exact width_ediv_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_ediv | exact width_ediv_spec | done | done | done | solve_sem]. Qed.
 
 Theorem gen_emod_int_correct : implements emod_int_prim gen_emod_int.
-Proof. apply gen_int2_correct; [exact op_emod | exact width_emod_spec | done | done | done | sem_tac]. Qed.
+Proof. apply gen_int2_correct; [exact op_emod | exact width_emod_spec | done | done | done | solve_sem]. Qed.
 
 (** ** Shifts and powers of two
 
@@ -1398,35 +1383,40 @@ Qed.
 Lemma const_value cfg env c e v : arg_ok cfg env (CT_constant c) e v → v = V_int c.
 Proof. intros (s & _ & [[Hv _] Henc]). destruct v; simpl in *; try contradiction. by subst. Qed.
 
+(** The [gen_exec] rule for folding a constant, using [fold_total]. It
+takes priority over the rule for [resize]. *)
+Ltac fold_step :=
+  lazymatch goal with
+  | |- ∃ e cs, resize ?cfg (CT_constant ?r) ?rt (lit (signed_width ?r) ?r) = Ok (e, cs) ∧ _ =>
+      let e := fresh "e" in let cs := fresh "cs" in
+      let Hg := fresh "Hg" in let Hwf := fresh "Hwf" in
+      destruct (fold_total cfg rt r ltac:(assumption)) as (e & cs & Hg & Hwf);
+      exists e, cs; split; [exact Hg | split]
+  end.
+
+Ltac2 Set gen_exec_step as prev := fun () => Control.plus (fun () => ltac1:(fold_step)) (fun _ => prev ()).
+
 Theorem gen_shl_int_correct_gen p :
   p.(prim_args) = [ST_int; ST_int] → p.(prim_ret) = ST_int →
   (∀ a b v, p.(prim_sem) [V_int a; V_int b] = Some v → 0 ≤ b ∧ v = V_int (Z.shiftl a b)) →
   implements p gen_shl_int.
 Proof.
   intros Hargs Hret Hsem.
-  eapply implements2; [exact Hargs |].
-  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+  implements_intro.
   destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
   destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
   destruct (subtyp_int_width cfg rt Hrt) as (n & Hn).
   unfold gen_shl_int. rewrite Hm1, Hm2, Hn.
   (* The general path *)
-  assert (Hgen :
-    ∃ e cs, resize cfg (CT_fint (m1 + n + 1)) rt (shl_core m1 e1 m2 e2 n) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-              result_wf cfg env rt e cs) ∧
-      (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-         p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-  { destruct (resize_total cfg (CT_fint (m1 + n + 1)) rt ST_int (shl_core m1 e1 m2 e2 n) I Hrt)
-      as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
+  gen_path (resize cfg (CT_fint (m1 + n + 1)) rt (shl_core m1 e1 m2 e2 n)) as Hgen.
+  { gen_exec.
     - intros env Hs1 Hs2. apply Hwf.
-      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
-      destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (s & Hs).
+      sort_inv Hs1 as (x & Hx).
+      sort_inv Hs2 as (s & Hs).
       destruct (eval_shl_core env m1 e1 x m2 e2 s n Hx Hs) as (y & Hy & _). by eexists.
     - intros env v1 v2 v Ha1 Ha2 Hs Hv.
-      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & x & -> & Hx & Hsx & _).
-      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & s & -> & Hs' & Hss & _).
+      arg_inv Ha1 as (i1 & x & -> & Hx & Hsx & _).
+      arg_inv Ha2 as (i2 & s & -> & Hs' & Hss & _).
       destruct (Hsem _ _ _ Hs) as (Hi2 & ->).
       destruct (eval_shl_core env m1 e1 x m2 e2 s n Hx Hs') as (y & Hy & Hyv).
       rewrite Z.shiftl_mul_pow2 in Hv |- * by done.
@@ -1434,8 +1424,7 @@ Proof.
       rewrite Hyv by lia. by rewrite Hsx, Hss. }
   destruct ct1, ct2; try discriminate; try exact Hgen.
   (* Both constants: fold *)
-  destruct (fold_total cfg rt (Z.shiftl c c0) Hrt) as (e & cs & Hg & Hwf).
-  exists e, cs. split; [done |]. split; [intros env _ _; apply Hwf |].
+  gen_exec; [intros env _ _; apply Hwf |].
   intros env v1 v2 v Ha1 Ha2 Hs Hv.
   rewrite (const_value _ _ _ _ _ Ha1), (const_value _ _ _ _ _ Ha2) in Hs.
   destruct (Hsem _ _ _ Hs) as (_ & ->). by eapply fold_ok.
@@ -1447,27 +1436,19 @@ Theorem gen_shr_int_correct_gen p :
   implements p gen_shr_int.
 Proof.
   intros Hargs Hret Hsem.
-  eapply implements2; [exact Hargs |].
-  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+  implements_intro.
   destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
   destruct (subtyp_int_width cfg ct2 H2) as (m2 & Hm2).
   unfold gen_shr_int. rewrite Hm1, Hm2.
-  assert (Hgen :
-    ∃ e cs, resize cfg (CT_fint (m1 + 1)) rt (shr_core m1 e1 m2 e2) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-              result_wf cfg env rt e cs) ∧
-      (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-         p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-  { destruct (resize_total cfg (CT_fint (m1 + 1)) rt ST_int (shr_core m1 e1 m2 e2) I Hrt)
-      as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
+  gen_path (resize cfg (CT_fint (m1 + 1)) rt (shr_core m1 e1 m2 e2)) as Hgen.
+  { gen_exec.
     - intros env Hs1 Hs2. apply Hwf.
-      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs1) as (x & Hx).
-      destruct (int_has_sort cfg env ct2 m2 e2 Hm2 Hs2) as (s & Hs).
+      sort_inv Hs1 as (x & Hx).
+      sort_inv Hs2 as (s & Hs).
       destruct (eval_shr_core env m1 e1 x m2 e2 s Hx Hs) as (y & Hy & _). by eexists.
     - intros env v1 v2 v Ha1 Ha2 Hs Hv.
-      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha1) as (i1 & x & -> & Hx & Hsx & _).
-      destruct (int_arg cfg env ct2 m2 e2 v2 Hm2 Ha2) as (i2 & s & -> & Hs' & Hss & _).
+      arg_inv Ha1 as (i1 & x & -> & Hx & Hsx & _).
+      arg_inv Ha2 as (i2 & s & -> & Hs' & Hss & _).
       destruct (Hsem _ _ _ Hs) as (Hi2 & ->).
       destruct (eval_shr_core env m1 e1 x m2 e2 s Hx Hs') as (y & Hy & Hyv).
       eapply (resize_ok cfg env (CT_fint (m1 + 1)) rt ST_int); [done | done | done | exact Hg | | done].
@@ -1475,8 +1456,7 @@ Proof.
       + rewrite Hyv by lia. by rewrite Hsx, Hss.
       + rewrite <- Hsx, <- Hss, <- Hyv by lia. apply in_signed_range_signed. lia. }
   destruct ct1, ct2; try discriminate; try exact Hgen.
-  destruct (fold_total cfg rt (Z.shiftr c c0) Hrt) as (e & cs & Hg & Hwf).
-  exists e, cs. split; [done |]. split; [intros env _ _; apply Hwf |].
+  gen_exec; [intros env _ _; apply Hwf |].
   intros env v1 v2 v Ha1 Ha2 Hs Hv.
   rewrite (const_value _ _ _ _ _ Ha1), (const_value _ _ _ _ _ Ha2) in Hs.
   destruct (Hsem _ _ _ Hs) as (_ & ->). by eapply fold_ok.
@@ -1484,8 +1464,7 @@ Qed.
 
 Theorem gen_pow2_correct : implements pow2_prim gen_pow2.
 Proof.
-  eapply implements1; [reflexivity |].
-  intros cfg ct1 rt e1 Hcfg H1 Hrt.
+  implements_intro.
   destruct (subtyp_int_width cfg ct1 H1) as (m1 & Hm1).
   destruct (subtyp_int_width cfg rt Hrt) as (n & Hn).
   unfold gen_pow2. rewrite Hm1, Hn.
@@ -1501,20 +1480,14 @@ Proof.
     simpl. rewrite signed_zero.
     destruct (Z.ltb_spec (bv_signed x) 0); [by rewrite signed_zero |].
     rewrite Hyv by lia. by vm_compute (bv_signed (Z_to_bv 2 1)). }
-  assert (Hgen :
-    ∃ e cs, resize cfg (CT_fint (2 + n + 1)) rt (pow2_body m1 e1 n) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-      (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → prim_sem pow2_prim [v1] = Some v → valid rt v →
-         result_ok cfg env rt e cs v)).
-  { destruct (resize_total cfg (CT_fint (2 + n + 1)) rt ST_int (pow2_body m1 e1 n) I Hrt)
-      as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
+  gen_path (resize cfg (CT_fint (2 + n + 1)) rt (pow2_body m1 e1 n)) as Hgen.
+  { gen_exec.
     - intros env Hs. apply Hwf.
-      destruct (int_has_sort cfg env ct1 m1 e1 Hm1 Hs) as (x & Hx).
+      sort_inv Hs as (x & Hx).
       destruct (Hbody env x Hx) as (y & Hy & _). by eexists.
     - intros env v1 v Ha Hs Hv.
-      destruct (int_arg cfg env ct1 m1 e1 v1 Hm1 Ha) as (i & x & -> & Hx & Hsx & _).
-      simpl in Hs. injection Hs as <-. unfold PrimInt.pow2 in *.
+      arg_inv Ha as (i & x & -> & Hx & Hsx & _).
+      sem_inv Hs. unfold PrimInt.pow2 in *.
       destruct (Hbody env x Hx) as (y & Hy & Hyv). rewrite Hsx in Hyv.
       destruct (Z.ltb_spec i 0) as [Hneg | Hnn].
       + rewrite Z.pow_neg_r in Hv |- * by done.
@@ -1523,23 +1496,19 @@ Proof.
       + replace (2 ^ i) with (1 * 2 ^ i) in Hv |- * by lia.
         eapply (shl_result cfg env rt (2 + n + 1)); [done | done | exact Hn | lia | exact Hg | exact Hy | done | done | done]. }
   destruct ct1; try discriminate; try exact Hgen.
-  destruct (fold_total cfg rt (PrimInt.pow2 c) Hrt) as (e & cs & Hg & Hwf).
-  exists e, cs. split; [done |]. split; [intros env _; apply Hwf |].
+  gen_exec; [intros env _; apply Hwf |].
   intros env v1 v Ha Hs Hv.
-  rewrite (const_value _ _ _ _ _ Ha) in Hs. simpl in Hs. injection Hs as <-. by eapply fold_ok.
+  rewrite (const_value _ _ _ _ _ Ha) in Hs. sem_inv Hs. by eapply fold_ok.
 Qed.
 
-Ltac shift_sem_tac := intros ? ? ? H; simpl in H; unfold when in H; case_match; [| discriminate];
-  injection H as <-; split; [lia | done].
-
 Theorem gen_shl_int_correct : implements shl_int_prim gen_shl_int.
-Proof. apply gen_shl_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+Proof. apply gen_shl_int_correct_gen; [done | done | solve_sem]. Qed.
 
 Theorem gen_shl_mach_int_correct : implements shl_mach_int_prim gen_shl_int.
-Proof. apply gen_shl_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+Proof. apply gen_shl_int_correct_gen; [done | done | solve_sem]. Qed.
 
 Theorem gen_shr_int_correct : implements shr_int_prim gen_shr_int.
-Proof. apply gen_shr_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+Proof. apply gen_shr_int_correct_gen; [done | done | solve_sem]. Qed.
 
 Theorem gen_shr_mach_int_correct : implements shr_mach_int_prim gen_shr_int.
-Proof. apply gen_shr_int_correct_gen; [done | done | shift_sem_tac]. Qed.
+Proof. apply gen_shr_int_correct_gen; [done | done | solve_sem]. Qed.

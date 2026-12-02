@@ -53,10 +53,13 @@ From Stdlib Require Import String.
 From Stdlib Require Import ZArith.
 From stdpp Require Import base.
 From stdpp Require Import list.
+From Ltac2 Require Import Ltac2.
 
 From Sail Require Import Ast.
 From Sail Require Import Smt.SmtExp.
 From Sail Require Import Smt.SmtCtyp.
+
+Set Default Proof Mode "Classic".
 
 Inductive result (A : Type) :=
   | Ok (a : A)
@@ -106,6 +109,9 @@ Qed.
 
 Lemma ret_Ok {A} (x y : A) cs : ret x = Ok (y, cs) → x = y ∧ cs = [].
 Proof. unfold ret. intros H. by injection H as <- <-. Qed.
+
+Lemma bind_Ok_nil {A B} (x : A) (f : A → gen B) : bind (Ok (x, [])) f = f x.
+Proof. unfold bind. destruct (f x) as [[] |]; done. Qed.
 
 Lemma check_Ok c u cs : check c = Ok (u, cs) → cs = [c].
 Proof. unfold check. intros H. by injection H as _ <-. Qed.
@@ -387,3 +393,130 @@ Section intro.
     - intros env vs v Ha. inv_lists. eauto.
   Qed.
 End intro.
+
+(** ** Proof automation for [implements]
+
+Most proofs of [implements p g] follow the same steps: introduce the
+arguments with [implements_intro], state the correctness of one path
+through the generator with [gen_path], run the generator with
+[gen_exec] using the totality lemmas of its building blocks, and then
+take apart the arguments with [arg_inv] and [sort_inv].
+
+[gen_exec], [arg_inv] and [sort_inv] are extended with rules for each
+building block as it is defined, in the files that follow, by
+redefining [gen_exec_step] and [inv_rule] to try a new rule after the
+existing ones. *)
+
+(** [implements_intro] applies the [implementsN] rule for the arity of
+the primitive, and introduces [cfg], [ct1 .. ctN], [rt], [e1 .. eN],
+[Hcfg], [H1 .. HN] and [Hrt]. The return type in [Hrt] is computed,
+or rewritten with [Hret : prim_ret p = t] when there is one. *)
+Ltac implements_intro :=
+  first
+    [ eapply implements1; [first [eassumption | reflexivity] |]; intros cfg ct1 rt e1 Hcfg H1 Hrt
+    | eapply implements2; [first [eassumption | reflexivity] |]; intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt
+    | eapply implements3; [first [eassumption | reflexivity] |]; intros cfg ct1 ct2 ct3 rt e1 e2 e3 Hcfg H1 H2 H3 Hrt
+    | eapply implements4; [first [eassumption | reflexivity] |]; intros cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4 Hcfg H1 H2 H3 H4 Hrt
+    | eapply implements5; [first [eassumption | reflexivity] |];
+      intros cfg ct1 ct2 ct3 ct4 ct5 rt e1 e2 e3 e4 e5 Hcfg H1 H2 H3 H4 H5 Hrt ];
+  lazymatch goal with
+  | Hret : prim_ret _ = _, H : subtyp _ (prim_ret _) |- _ => rewrite Hret in H
+  | H : subtyp ?r (prim_ret ?p) |- _ =>
+      let t := eval vm_compute in (prim_ret p) in change (subtyp r t) in H
+  end.
+
+(** [gen_path m as H], on a goal [∃ e cs, g = Ok (e, cs) ∧ P e cs], adds
+the hypothesis [H : ∃ e cs, m = Ok (e, cs) ∧ P e cs] and proves it
+first. It states the correctness of a path through the generator that
+several cases share, without repeating [P]. *)
+Tactic Notation "gen_path" constr(m) "as" ident(H) :=
+  lazymatch goal with
+  | |- ∃ e cs, _ = Ok (e, cs) ∧ @?P e cs =>
+      let T := eval cbv beta in (∃ e cs, m = Ok (e, cs) ∧ P e cs) in
+      assert (H : T)
+  | _ => fail "gen_path: the goal is not of the form ∃ e cs, _ = Ok (e, cs) ∧ _"
+  end.
+
+(** [gen_exec] runs the generator on a goal [∃ e cs, g = Ok (e, cs) ∧ P e cs].
+Each step is a rule from [gen_exec_step]: a [bind] of a total
+generator is replaced by its result, and a final total generator is
+replaced by fresh [e] and [cs], with hypotheses [Hg] that it returns
+them and [Hwf] for its well-sortedness. What is left is the two
+conjuncts of [P e cs]. *)
+Ltac2 mutable gen_exec_step () : unit :=
+  ltac1:(
+    lazymatch goal with
+    | |- ∃ e cs, bind (Ok (_, [])) _ = Ok (e, cs) ∧ _ => rewrite bind_Ok_nil; cbv beta
+    | |- ∃ e cs, ret _ = Ok (e, cs) ∧ _ => do 2 eexists; split; [reflexivity | split]
+    | |- ∃ e cs, Ok _ = Ok (e, cs) ∧ _ => do 2 eexists; split; [reflexivity | split]
+    end).
+
+Ltac2 gen_exec () :=
+  let rec go () :=
+    lazy_match! goal with
+    | [ |- ∃ e cs, _ = Ok (e, cs) ∧ _ ] =>
+        Control.plus
+          (fun () => Control.once gen_exec_step)
+          (fun _ => Control.throw (Tactic_failure (Some (Message.of_string "gen_exec: no rule applies"))));
+        Control.enter go
+    | [ |- _ ] => ()
+    end
+  in
+  go ().
+
+Ltac gen_exec := ltac2:(gen_exec ()).
+
+(** Find the first hypothesis, most recent first, for which [f] returns a result. *)
+Ltac2 find_hyp (f : constr -> constr -> 'a option) : 'a option :=
+  let rec go hs :=
+    match hs with
+    | [] => None
+    | (h, _, t) :: hs =>
+        match f (Control.hyp h) t with
+        | Some x => Some x
+        | None => go hs
+        end
+    end
+  in
+  go (List.rev (Control.hyps ())).
+
+(** [inv_rule] turns a hypothesis [h : t], an [arg_ok] or a [has_sort]
+for an argument, into a proof of the facts that can be derived from
+it, given the other hypotheses describing the argument's type. *)
+Ltac2 mutable inv_rule (_ : constr) (_ : constr) : constr option := None.
+
+Ltac2 inv (h : constr) (p : Std.intro_pattern) :=
+  let t := Constr.type h in
+  match inv_rule h t with
+  | Some c => Std.specialize (c, Std.NoBindings) (Some p)
+  | None =>
+      Control.throw (Tactic_failure (Some (Message.concat
+        (Message.of_string "No rule to invert ") (Message.of_constr t))))
+  end.
+
+Ltac2 inv1 (h : Ltac1.t) (p : Ltac1.t) :=
+  inv (Option.get (Ltac1.to_constr h)) (Option.get (Ltac1.to_intro_pattern p)).
+
+(** [arg_inv Ha as pat], for [Ha : arg_ok cfg env ct e v], destructs the
+value [v] and the evaluation of [e], using what is known about [ct]. *)
+Tactic Notation "arg_inv" constr(H) "as" simple_intropattern(p) :=
+  let f := ltac2:(h p |- inv1 h p) in f H p.
+
+(** [sort_inv Hs as pat], for [Hs : has_sort env e (ctyp_sort cfg ct)],
+destructs the evaluation of [e]. *)
+Tactic Notation "sort_inv" constr(H) "as" simple_intropattern(p) :=
+  let f := ltac2:(h p |- inv1 h p) in f H p.
+
+(** Turn boolean comparisons in hypotheses into propositions. *)
+Ltac bool_to_prop :=
+  repeat match goal with
+  | H : (_ && _) = true |- _ => apply andb_true_iff in H as [? ?]
+  | H : (_ <=? _)%Z = true |- _ => apply Z.leb_le in H
+  | H : (_ <? _)%Z = true |- _ => apply Z.ltb_lt in H
+  | H : (_ =? _)%Z = true |- _ => apply Z.eqb_eq in H
+  | H : (_ <=? _)%Z = false |- _ => apply Z.leb_gt in H
+  | H : (_ <? _)%Z = false |- _ => apply Z.ltb_ge in H
+  | H : (_ <=? _)%N = true |- _ => apply N.leb_le in H
+  | H : (_ <? _)%N = true |- _ => apply N.ltb_lt in H
+  | H : (_ =? _)%N = true |- _ => apply N.eqb_eq in H
+  end.

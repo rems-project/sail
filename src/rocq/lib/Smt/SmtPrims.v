@@ -71,19 +71,17 @@ Definition gen_eq_bool : generator := λ cfg cts rt es,
 
 Theorem gen_eq_bool_correct : implements eq_bool_prim gen_eq_bool.
 Proof.
-  eapply implements2; [reflexivity |].
-  intros cfg ct1 ct2 rt e1 e2 _ H1 H2 Hrt.
+  implements_intro.
   (* The only [ctyp] lowering of [bool] is [CT_bool]. *)
   destruct ct1, ct2, rt; try contradiction.
-  do 2 eexists. split; [reflexivity |]. split.
+  unfold gen_eq_bool. gen_exec.
   - (* Totality *)
     intros env ([] & He1 & Hs1) ([] & He2 & Hs2); try discriminate.
     split; [| constructor]. eexists. simpl. rewrite He1, He2. by split.
   - (* Correctness *)
     intros env v1 v2 v Ha1 Ha2 Hsem Hv.
     destruct Ha1 as (s1 & He1 & [_ Hr1]), Ha2 as (s2 & He2 & [_ Hr2]).
-    destruct v1, v2; simpl in Hsem; try discriminate.
-    injection Hsem as <-.
+    sem_inv Hsem.
     destruct s1, s2; simpl in Hr1, Hr2; try contradiction; subst.
     apply result_ok_no_checks; [| done].
     intros _. eexists. simpl. rewrite He1, He2. split; [reflexivity |].

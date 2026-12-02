@@ -88,24 +88,16 @@ Definition gen_unsigned : generator := λ cfg cts rt es,
 
 Theorem gen_unsigned_correct : implements unsigned_prim gen_unsigned.
 Proof.
-  eapply implements1; [reflexivity |].
-  intros cfg ct1 rt e1 Hcfg H1 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1.
   destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-  unfold gen_unsigned. rewrite HK.
-  destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-  destruct (resize_total cfg (CT_fint (K + 1)) rt ST_int (uint_of K (Sbv_contents v1)) I Hrt)
-    as (e & cs & Hg & Hwf).
-  exists e, cs. rewrite Hv1, bind_Ok_nil, Hg. split; [done |]. split.
+  unfold gen_unsigned. rewrite HK. gen_exec.
   - intros env Hs1. apply Hwf.
-    destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
+    sort_inv Hs1 as (l1 & c1 & He1).
     destruct (eval_uint_of env K _ c1 (eval_sbv_contents env v1 K l1 c1 He1)) as (a & Ha & _).
     eexists. split; [exact Ha | done].
   - intros env a1 v Ha1 Hs Hv.
-    destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-      as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-    rewrite Hv1 in Hv1'. injection Hv1' as <-.
-    simpl in Hs. injection Hs as <-.
+    arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx). sem_inv Hs.
     destruct (eval_uint_of env K _ c1 (eval_sbv_contents env v1 K l1 c1 He1)) as (a & Ha & Hsa).
     eapply (resize_ok cfg env (CT_fint (K + 1)) rt ST_int); [done | done | done | exact Hg | | done].
     assert (Hua : bv_signed a = PrimBits.uint x) by (rewrite Hsa, Hc1; done).
@@ -133,31 +125,20 @@ Definition gen_signed : generator := λ cfg cts rt es,
 
 Theorem gen_signed_correct : implements signed_prim gen_signed.
 Proof.
-  eapply implements1; [reflexivity |].
-  intros cfg ct1 rt e1 Hcfg H1 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1.
   destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-  assert (Hgen :
-    ∃ e cs, (let* v1 := view cfg ct1 K e1 in
-             resize cfg (CT_fint K) rt (sext_K K (Sbv_len v1) (Sbv_contents v1))) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-      (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → prim_sem signed_prim [v1] = Some v → valid rt v →
-         result_ok cfg env rt e cs v)).
-  { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-    destruct (resize_total cfg (CT_fint K) rt ST_int (sext_K K (Sbv_len v1) (Sbv_contents v1)) I Hrt)
-      as (e & cs & Hg & Hwf).
-    exists e, cs. rewrite Hv1, bind_Ok_nil, Hg. split; [done |]. split.
+  gen_path (let* v1 := view cfg ct1 K e1 in
+            resize cfg (CT_fint K) rt (sext_K K (Sbv_len v1) (Sbv_contents v1))) as Hgen.
+  { gen_exec.
     - intros env Hs1. apply Hwf.
-      destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
+      sort_inv Hs1 as (l1 & c1 & He1).
       destruct (eval_sext_K env K _ _ l1 c1 (eval_sbv_len env v1 K l1 c1 He1) (eval_sbv_contents env v1 K l1 c1 He1))
         as (s & Hs & _).
       eexists. split; [exact Hs | done].
     - intros env a1 v Ha1 Hs Hv.
-      destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-        as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-      rewrite Hv1 in Hv1'. injection Hv1' as <-.
-      simpl in Hs. destruct (0 <? PrimBits.width x) eqn:Hw; simpl in Hs; [| discriminate].
-      injection Hs as <-. apply Z.ltb_lt in Hw. unfold PrimBits.width in Hw.
+      arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
+      sem_inv Hs. bool_to_prop. unfold PrimBits.width in Hpre.
       destruct (eval_sext_K env K _ _ l1 c1 (eval_sbv_len env v1 K l1 c1 He1) (eval_sbv_contents env v1 K l1 c1 He1))
         as (s & Hs & Hsv).
       assert (Hss : bv_signed s = PrimBits.sint x).
@@ -168,12 +149,10 @@ Proof.
       rewrite <- Hss. apply in_signed_range_signed. lia. }
   unfold gen_signed.
   destruct ct1; try discriminate; try (rewrite HK; exact Hgen).
-  destruct (resize_total cfg (CT_fint n) rt ST_int e1 I Hrt) as (e & cs & Hg & Hwf).
-  exists e, cs. split; [done |]. split; [intros env Hs1; apply Hwf; exact Hs1 |].
+  gen_exec; [intros env Hs1; apply Hwf; exact Hs1 |].
   intros env a1 v Ha1 Hs Hv.
-  destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
-  simpl in Hs. destruct (0 <? PrimBits.width (bv_to_bvn x)) eqn:Hw; simpl in Hs; [| discriminate].
-  injection Hs as <-. apply Z.ltb_lt in Hw. unfold PrimBits.width in Hw. simpl in Hw.
+  arg_inv Ha1 as (x & Hx & ->).
+  sem_inv Hs. bool_to_prop. unfold PrimBits.width in Hpre. simpl in Hpre.
   eapply (resize_ok cfg env (CT_fint n) rt ST_int); [done | done | done | exact Hg | | done].
   apply (fint_arg_ok cfg env n e1 x); [exact Hx | done |]. apply (in_signed_range_signed n x). lia.
 Qed.
@@ -294,31 +273,21 @@ Section count.
     implements p gen_count.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements1; [exact Hargs |].
-    intros cfg ct1 rt e1 Hcfg H1 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     apply subtyp_bits_is_bits in H1.
     destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-    assert (Hgen :
-      ∃ e cs, (let* v1 := view cfg ct1 K e1 in
-               resize cfg (CT_fint (K + 1)) rt (uint_of K (count_body lead K (Sbv_len v1) (Sbv_contents v1))))
-                = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-        (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
-           result_ok cfg env rt e cs v)).
-    { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-      destruct (resize_total cfg (CT_fint (K + 1)) rt ST_int
-                  (uint_of K (count_body lead K (Sbv_len v1) (Sbv_contents v1))) I Hrt) as (e & cs & Hg & Hwf).
-      exists e, cs. rewrite Hv1, bind_Ok_nil, Hg. split; [done |]. split.
+    gen_path (let* v1 := view cfg ct1 K e1 in
+              resize cfg (CT_fint (K + 1)) rt (uint_of K (count_body lead K (Sbv_len v1) (Sbv_contents v1))))
+      as Hgen.
+    { gen_exec.
       - intros env Hs1. apply Hwf.
-        destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
+        sort_inv Hs1 as (l1 & c1 & He1).
         destruct (eval_count_body env lead K _ _ l1 c1 (eval_sbv_len env v1 K l1 c1 He1)
                     (eval_sbv_contents env v1 K l1 c1 He1)) as (z & Hz & _).
         destruct (eval_uint_of env K _ z Hz) as (a & Ha & _).
         eexists. split; [exact Ha | done].
       - intros env a1 v Ha1 Hs Hv.
-        destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-          as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-        rewrite Hv1 in Hv1'. injection Hv1' as <-.
+        arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
         rewrite (Hsem _ _ Hs) in Hv |- *.
         destruct (eval_count_body env lead K _ _ l1 c1 (eval_sbv_len env v1 K l1 c1 He1)
                     (eval_sbv_contents env v1 K l1 c1 He1)) as (z & Hz & Hzv).
@@ -330,14 +299,12 @@ Section count.
         rewrite <- Hua. apply in_signed_range_signed. lia. }
     unfold gen_count.
     destruct ct1; try discriminate; try (rewrite HK; exact Hgen).
-    set (op := if lead then Bvclz else Bvctz).
-    destruct (resize_total cfg (CT_fint (n + 1)) rt ST_int (uint_of n (Unop op e1)) I Hrt) as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
-    - intros env Hs1. apply Hwf. destruct (has_sort_bv _ _ _ Hs1) as (x & Hx).
+    set (op := if lead then Bvclz else Bvctz). gen_exec.
+    - intros env Hs1. apply Hwf. sort_inv Hs1 as (x & Hx).
       destruct (eval_uint_of env n _ _ (eval_unop env op _ n x Hx)) as (a & Ha & _).
       eexists. split; [exact Ha | done].
     - intros env a1 v Ha1 Hs Hv.
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
+      arg_inv Ha1 as (x & Hx & ->).
       rewrite (Hsem _ _ Hs) in Hv |- *. simpl.
       destruct (eval_uint_of env n _ _ (eval_unop env op _ n x Hx)) as (a & Ha & Hsa).
       assert (Hua : bv_signed a = count_spec lead n (bv_unsigned x)).
@@ -356,14 +323,12 @@ Definition gen_count_trailing_zeros := gen_count false.
 
 Theorem gen_count_leading_zeros_correct : implements count_leading_zeros_prim gen_count_leading_zeros.
 Proof.
-  apply gen_count_correct; [done | done |]. intros x v Hs. simpl in Hs.
-  destruct (1 <=? PrimBits.width x); simpl in Hs; [| discriminate]. injection Hs as <-. done.
+  apply gen_count_correct; [done | done | solve_sem].
 Qed.
 
 Theorem gen_count_trailing_zeros_correct : implements count_trailing_zeros_prim gen_count_trailing_zeros.
 Proof.
-  apply gen_count_correct; [done | done |]. intros x v Hs. simpl in Hs.
-  destruct (1 <=? PrimBits.width x); simpl in Hs; [| discriminate]. injection Hs as <-. done.
+  apply gen_count_correct; [done | done | solve_sem].
 Qed.
 
 (** ** Slices of integers
@@ -434,8 +399,7 @@ Definition gen_get_slice_int : generator := λ cfg cts rt es,
 
 Theorem gen_get_slice_int_correct : implements get_slice_int_prim gen_get_slice_int.
 Proof.
-  eapply implements3; [reflexivity |].
-  intros cfg ct1 ct2 ct3 rt e1 e2 e3 Hcfg H1 H2 H3 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in Hrt.
   destruct (subtyp_int_width cfg ct1 H1) as (kw & Hkw).
   destruct (subtyp_int_width cfg ct2 H2) as (km & Hkm).
@@ -455,29 +419,22 @@ Proof.
     exists z. split; [exact Hz |]. intros Hr.
     rewrite Hzv by (rewrite Hul; lia). rewrite Hug, Hul by done.
     apply land_wrap_ones; lia. }
-  assert (Hgen :
-    ∃ e cs, int_len_result cfg rt K kw e1 c = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-              has_sort env e3 (ctyp_sort cfg ct3) → result_wf cfg env rt e cs) ∧
-      (∀ env v1 v2 v3 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 → arg_ok cfg env ct3 e3 v3 →
-         prim_sem get_slice_int_prim [v1; v2; v3] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-  { destruct (int_len_result_total cfg rt K kw e1 c Hrt) as (e & cs & Hg & Hwf).
-    exists e, cs. split; [done |]. split.
+  gen_path (int_len_result cfg rt K kw e1 c) as Hgen.
+  { gen_exec.
     - intros env Hs1 Hs2 Hs3.
-      destruct (int_has_sort cfg env ct1 kw e1 Hkw Hs1) as (w & Hw).
-      destruct (int_has_sort cfg env ct2 km e2 Hkm Hs2) as (m & Hm).
-      destruct (int_has_sort cfg env ct3 ko e3 Hko Hs3) as (o & Ho).
+      sort_inv Hs1 as (w & Hw).
+      sort_inv Hs2 as (m & Hm).
+      sort_inv Hs3 as (o & Ho).
       destruct (Hc env w m o Hw Hm Ho) as (z & Hz & _).
       eapply Hwf; [exact Hw |]. eexists. split; [exact Hz | done].
     - intros env a1 a2 a3 v Ha1 Ha2 Ha3 Hs Hv.
-      destruct (int_arg cfg env ct1 kw e1 _ Hkw Ha1) as (iw & w & -> & Hw & Hsw & _).
-      destruct (int_arg cfg env ct2 km e2 _ Hkm Ha2) as (im & m & -> & Hm & Hsm & _).
-      destruct (int_arg cfg env ct3 ko e3 _ Hko Ha3) as (io & o & -> & Ho & Hso & _).
-      simpl in Hs. destruct (0 <=? iw) eqn:Hw0; simpl in Hs; [| discriminate].
-      injection Hs as <-. apply Z.leb_le in Hw0.
+      arg_inv Ha1 as (iw & w & -> & Hw & Hsw & _).
+      arg_inv Ha2 as (im & m & -> & Hm & Hsm & _).
+      arg_inv Ha3 as (io & o & -> & Ho & Hso & _).
+      sem_inv Hs. bool_to_prop.
       destruct (Hc env w m o Hw Hm Ho) as (z & Hz & Hzv).
       eapply int_len_result_ok; [done | done | | exact Hg | exact Hw | | | | exact Hv].
-      + intros n Hn. rewrite HK in Hn. injection Hn as <-. lia.
+      + bits_le_tac.
       + simpl. lia.
       + eexists. split; [exact Hz | done].
       + intros Hle. exists z. split; [exact Hz |].
@@ -485,17 +442,16 @@ Proof.
         by rewrite Z_to_bv_unsigned. }
   destruct rt; try discriminate; try (rewrite HK; exact Hgen).
   simpl in HK. injection HK as <-.
-  do 2 eexists. split; [reflexivity |]. split.
+  gen_exec.
   - intros env Hs1 Hs2 Hs3.
-    destruct (int_has_sort cfg env ct2 km e2 Hkm Hs2) as (m & Hm).
-    destruct (int_has_sort cfg env ct3 ko e3 Hko Hs3) as (o & Ho).
+    sort_inv Hs2 as (m & Hm).
+    sort_inv Hs3 as (o & Ho).
     destruct (eval_gs_body env n km e2 ko e3 m o Hm Ho) as (z & Hz & _). by eapply fbits_wf.
   - intros env a1 a2 a3 v Ha1 Ha2 Ha3 Hs Hv.
-    destruct (int_arg cfg env ct1 kw e1 _ Hkw Ha1) as (iw & w & -> & Hw & Hsw & _).
-    destruct (int_arg cfg env ct2 km e2 _ Hkm Ha2) as (im & m & -> & Hm & Hsm & _).
-    destruct (int_arg cfg env ct3 ko e3 _ Hko Ha3) as (io & o & -> & Ho & Hso & _).
-    simpl in Hs. destruct (0 <=? iw) eqn:Hw0; simpl in Hs; [| discriminate].
-    injection Hs as <-. apply Z.leb_le in Hw0.
+    arg_inv Ha1 as (iw & w & -> & Hw & Hsw & _).
+    arg_inv Ha2 as (im & m & -> & Hm & Hsm & _).
+    arg_inv Ha3 as (io & o & -> & Ho & Hso & _).
+    sem_inv Hs. bool_to_prop.
     destruct (eval_gs_body env n km e2 ko e3 m o Hm Ho) as (z & Hz & Hzv).
     eapply fbits_ok; [exact Hz | | simpl in Hv |- *; lia].
     rewrite Hzv. unfold PrimBits.get_slice_int, bvn_unsigned. simpl. rewrite Z_to_bv_unsigned.
@@ -574,8 +530,7 @@ Proof. unfold PrimBits.set_slice. apply update_subrange_spec. unfold PrimBits.wi
 
 Theorem gen_set_slice_correct : implements set_slice_prim gen_set_slice.
 Proof.
-  eapply implements5; [reflexivity |].
-  intros cfg ct1 ct2 ct3 ct4 ct5 rt e1 e2 e3 e4 e5 Hcfg H1 H2 H3 H4 H5 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H3, H5, Hrt.
   destruct (is_bits_bits_max cfg ct3 H3) as (kx & Hkx).
   destruct (is_bits_bits_max cfg ct5 H5) as (ky & Hky).
@@ -604,20 +559,15 @@ Proof.
     exists l', z. done. }
   split.
   - intros env _ _ Hs3 Hs4 Hs5. apply Hpwf.
-    destruct (view_sort cfg env ct3 K e3 vx H3 Hvx Hs3) as (lx & cx & Hx).
-    destruct (view_sort cfg env ct5 K e5 vy H5 Hvy Hs5) as (ly & cy & Hy).
-    destruct (int_has_sort cfg env ct4 ms e4 Hms Hs4) as (a & Ha).
+    sort_inv Hs3 as (lx & cx & Hx).
+    sort_inv Hs5 as (ly & cy & Hy).
+    sort_inv Hs4 as (a & Ha).
     destruct (Hb env lx cx ly cy a Hx Hy Ha) as (l' & z & Hm & _). by eexists.
   - intros env a1 a2 a3 a4 a5 v _ _ Ha3 Ha4 Ha5 Hs Hv.
-    destruct (view_arg cfg env ct3 K e3 _ Hcfg H3 ltac:(intros ? Hn; rewrite Hkx in Hn; injection Hn as <-; lia) Ha3)
-      as (vx' & x & lx & cx & Hvx' & -> & Hx & Hlx & Hcx & HxK).
-    destruct (view_arg cfg env ct5 K e5 _ Hcfg H5 ltac:(intros ? Hn; rewrite Hky in Hn; injection Hn as <-; lia) Ha5)
-      as (vy' & y & ly & cy & Hvy' & -> & Hy & Hly & Hcy & HyK).
-    rewrite Hvx in Hvx'. injection Hvx' as <-. rewrite Hvy in Hvy'. injection Hvy' as <-.
-    destruct (int_arg cfg env ct4 ms e4 _ Hms Ha4) as (s & a & -> & Ha & Hsa & _).
-    simpl in Hs. destruct a1, a2; try discriminate.
-    destruct ((PrimBits.width x =? z) && (PrimBits.width y =? z0)); simpl in Hs; [| discriminate].
-    injection Hs as <-.
+    arg_inv Ha3 as (x & lx & cx & -> & Hx & Hlx & Hcx & HxK).
+    arg_inv Ha5 as (y & ly & cy & -> & Hy & Hly & Hcy & HyK).
+    arg_inv Ha4 as (s & a & -> & Ha & Hsa & _).
+    sem_inv Hs.
     destruct (set_slice_spec x y s) as (Hgn & Hgu).
     destruct (Hb env lx cx ly cy a Hx Hy Ha) as (l' & z' & Hm & Hul' & Hzv).
     eapply project_ok; [done | done | exact Hp | exact Hm | | | | done].
@@ -864,8 +814,7 @@ Definition gen_set_slice_int : generator := λ cfg cts rt es,
 
 Theorem gen_set_slice_int_correct : implements set_slice_int_prim gen_set_slice_int.
 Proof.
-  eapply implements4; [reflexivity |].
-  intros cfg ct1 ct2 ct3 ct4 rt e1 e2 e3 e4 Hcfg H1 H2 H3 H4 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H4.
   destruct (subtyp_int_width cfg ct2 H2) as (km & Hkm).
   destruct (subtyp_int_width cfg ct3 H3) as (ks & Hks).
@@ -873,32 +822,24 @@ Proof.
   destruct (subtyp_int_width cfg rt Hrt) as (R & HR).
   unfold gen_set_slice_int. rewrite Hkm, Hks, HK, HR.
   set (L := N.max (N.max km R) 1). set (J := (L + K + 1)%N).
-  destruct (view_total cfg ct4 K e4 H4) as (vx & Hvx & _).
-  rewrite Hvx, bind_Ok_nil.
-  set (body := ssi_body K L J km ks (Sbv_len vx) (Sbv_contents vx) e2 e3).
-  destruct (resize_total cfg (CT_fint J) rt ST_int body I Hrt) as (e & cs & Hg & Hwf).
-  exists e, cs. split; [done |]. split.
+  gen_exec.
   - intros env _ Hs2 Hs3 Hs4. apply Hwf.
-    destruct (view_sort cfg env ct4 K e4 vx H4 Hvx Hs4) as (l & c & Hx).
-    destruct (int_has_sort cfg env ct2 km e2 Hkm Hs2) as (m & Hm).
-    destruct (int_has_sort cfg env ct3 ks e3 Hks Hs3) as (s & Hs).
+    sort_inv Hs4 as (l & c & Hx).
+    sort_inv Hs2 as (m & Hm).
+    sort_inv Hs3 as (s & Hs).
     destruct (eval_ssi_body env K L J km ks _ _ e2 e3 l c m s ltac:(lia)
-                (eval_sbv_len env vx K l c Hx) (eval_sbv_contents env vx K l c Hx) Hm Hs) as (z & Hz & _).
+                (eval_sbv_len env v4 K l c Hx) (eval_sbv_contents env v4 K l c Hx) Hm Hs) as (z & Hz & _).
     eexists. split; [exact Hz | done].
   - intros env a1 a2 a3 a4 v _ Ha2 Ha3 Ha4 Hsem Hv.
-    destruct (view_arg cfg env ct4 K e4 _ Hcfg H4 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha4)
-      as (vx' & x & l & c & Hvx' & -> & Hx & Hl & Hc & HxK).
-    rewrite Hvx in Hvx'. injection Hvx' as <-.
-    destruct (int_arg cfg env ct2 km e2 _ Hkm Ha2) as (im & m & -> & Hm & Hsm & _ & Hmr).
-    destruct (int_arg cfg env ct3 ks e3 _ Hks Ha3) as (is & s & -> & Hs & Hss & _ & Hsr).
-    simpl in Hsem. destruct a1; try discriminate.
-    destruct (PrimBits.width x =? z) eqn:Hw; simpl in Hsem; [| discriminate].
-    injection Hsem as <-. apply Z.eqb_eq in Hw. unfold PrimBits.width in Hw. subst z.
+    arg_inv Ha4 as (x & l & c & -> & Hx & Hl & Hc & HxK).
+    arg_inv Ha2 as (im & m & -> & Hm & Hsm & _ & Hmr).
+    arg_inv Ha3 as (is & s & -> & Hs & Hss & _ & Hsr).
+    sem_inv Hsem. bool_to_prop. unfold PrimBits.width in Hpre. subst z.
     rewrite set_slice_int_ssi in Hv |- * by lia.
     set (w := Z.of_N (bvn_n x)) in *. set (u := bvn_unsigned x) in *.
     pose proof (bvn_unsigned_bound x) as Hu. unfold bv_modulus in Hu. fold w u in Hu.
     destruct (eval_ssi_body env K L J km ks _ _ e2 e3 l c m s ltac:(lia)
-                (eval_sbv_len env vx K l c Hx) (eval_sbv_contents env vx K l c Hx) Hm Hs) as (b & Hb & Hbv).
+                (eval_sbv_len env v4 K l c Hx) (eval_sbv_contents env v4 K l c Hx) Hm Hs) as (b & Hb & Hbv).
     rewrite Hss in Hbv. specialize (Hbv Hsr ltac:(rewrite Hl; lia)).
     rewrite Hl, Hc, Hsm in Hbv.
     set (v' := ssi w im (Z.min is (Z.of_N L)) u) in *.

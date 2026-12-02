@@ -14,6 +14,13 @@ let bits_max cfg = function
 | CT_fbits n -> Some n
 | _ -> None
 
+(** val rt_max : config -> ctyp -> Big_int_Z.big_int **)
+
+let rt_max cfg rt =
+  match bits_max cfg rt with
+  | Some n -> n
+  | None -> Big_int_Z.zero_big_int
+
 (** val view : config -> ctyp -> Big_int_Z.big_int -> exp -> exp gen **)
 
 let view cfg ct k e =

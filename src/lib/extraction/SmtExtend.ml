@@ -18,13 +18,6 @@ let int_len_result cfg rt k m elen c =
   bind (overflow_if (may_overflow rt) (Not (len_le m elen (Z.of_N k))))
     (fun _ -> project cfg k rt (Sbv_mk ((len_from_int m elen k), c)))
 
-(** val rt_max : config -> ctyp -> Big_int_Z.big_int **)
-
-let rt_max cfg rt =
-  match bits_max cfg rt with
-  | Some n -> n
-  | None -> Big_int_Z.zero_big_int
-
 (** val gen_ext :
     (Big_int_Z.big_int -> exp -> Big_int_Z.big_int -> exp) ->
     (Big_int_Z.big_int -> exp -> exp -> Big_int_Z.big_int -> exp) -> generator **)

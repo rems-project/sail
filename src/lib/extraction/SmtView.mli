@@ -8,6 +8,8 @@ open SmtResize
 
 val bits_max : config -> ctyp -> Big_int_Z.big_int option
 
+val rt_max : config -> ctyp -> Big_int_Z.big_int
+
 val view : config -> ctyp -> Big_int_Z.big_int -> exp -> exp gen
 
 val project : config -> Big_int_Z.big_int -> ctyp -> exp -> exp gen

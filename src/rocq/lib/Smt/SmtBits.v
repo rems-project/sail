@@ -127,7 +127,7 @@ Proof.
   intros Hb Hs. destruct ct; try discriminate; simpl in Hs.
   - right. destruct (has_sort_sbv _ _ _ Hs) as (l & x & Hx). eauto 10.
   - right. destruct (has_sort_sbv _ _ _ Hs) as (l & x & Hx). eauto 10.
-  - left. destruct (has_sort_bv _ _ _ Hs) as (x & Hx). eauto.
+  - left. sort_inv Hs as (x & Hx). eauto.
 Qed.
 
 (** Viewing an argument at a large enough width. *)
@@ -160,8 +160,62 @@ Proof.
   by apply has_sort_sbv, Hwf.
 Qed.
 
+(** [view_arg], given the result of the view. *)
+Lemma view_arg_eq cfg env ct K e e' v :
+  config_wf cfg →
+  is_bits ct = true →
+  (∀ n, bits_max cfg ct = Some n → (n ≤ K)%N) →
+  view cfg ct K e = Ok (e', []) →
+  arg_ok cfg env ct e v →
+  ∃ b l (c : bv K), v = V_bitvector b ∧ eval env e' = Some (Sbv K l c) ∧
+    bv_unsigned l = Z.of_N b.(bvn_n) ∧ bv_unsigned c = bvn_unsigned b ∧ (b.(bvn_n) ≤ K)%N.
+Proof.
+  intros Hcfg Hb HK Hv Ha.
+  destruct (view_arg cfg env ct K e v Hcfg Hb HK Ha) as (e'' & b & l & c & Hv' & -> & ?).
+  rewrite Hv in Hv'. injection Hv' as <-. eauto 10.
+Qed.
+
 Lemma subtyp_bits_is_bits ct : subtyp ct ST_bits → is_bits ct = true.
 Proof. destruct ct; simpl; done. Qed.
+
+From Ltac2 Require Import Ltac2.
+Set Default Proof Mode "Classic".
+
+(** A hypothesis [view cfg ct K e = Ok (e', [])], with [K] and [e']. *)
+Ltac2 view_hyp (cfg : constr) (ct : constr) (e : constr) : (constr * constr * constr) option :=
+  find_hyp (fun hv tv =>
+    lazy_match! tv with
+    | view ?cfg' ?ct' ?k ?e' = Ok (?v, []) =>
+        if Bool.and (Constr.equal cfg cfg') (Bool.and (Constr.equal ct ct') (Constr.equal e e'))
+        then Some (hv, k, v) else None
+    | _ => None
+    end).
+
+(** The [arg_inv] and [sort_inv] rules for viewed bitvector arguments.
+They take priority over the earlier rules. *)
+Ltac2 Set inv_rule as prev := fun h t =>
+  let view_rule () :=
+    lazy_match! t with
+    | arg_ok ?cfg ?env ?ct ?e ?v =>
+        match view_hyp cfg ct e with
+        | Some (hv, k, ev) =>
+            Some constr:(view_arg_eq $cfg $env $ct $k $e $ev $v
+                           ltac2:(assumption) ltac2:(assumption)
+                           ltac:(bits_le_tac) $hv $h)
+        | None => None
+        end
+    | has_sort ?env ?e (ctyp_sort ?cfg ?ct) =>
+        match view_hyp cfg ct e with
+        | Some (hv, k, ev) => Some constr:(view_sort $cfg $env $ct $k $e $ev ltac2:(assumption) $hv $h)
+        | None => None
+        end
+    | _ => None
+    end
+  in
+  match view_rule () with
+  | Some c => Some c
+  | None => prev h t
+  end.
 
 Lemma lift2_Some (f : ∀ n, bv n → bv n → bv n) x y r :
   PrimBits.lift2 f x y = Some r →
@@ -231,39 +285,27 @@ Section bits2.
     (∀ x y r, g x y = Some r → PrimBits.lift2 f x y = Some r) →
     implements p gen_bits2.
   Proof.
-    intros Hargs Hret Hsem Hg.
-    eapply implements2; [exact Hargs |].
-    intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+    intros Hargs Hret Hsem Hgf.
+    implements_intro.
     apply subtyp_bits_is_bits in H1, H2, Hrt.
     destruct (is_bits_bits_max cfg ct1 H1) as (k1 & Hk1).
     destruct (is_bits_bits_max cfg ct2 H2) as (k2 & Hk2).
     set (K := N.max k1 k2).
     (* The general path *)
-    assert (Hgen :
-      ∃ e cs, (let* v1 := view cfg ct1 K e1 in let* v2 := view cfg ct2 K e2 in
-               project cfg K rt (bits2_body K v1 v2)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-                result_wf cfg env rt e cs) ∧
-        (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-           p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-    { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-      destruct (view_total cfg ct2 K e2 H2) as (v2 & Hv2 & _).
-      destruct (project_total cfg K rt (bits2_body K v1 v2) Hrt) as (e & cs & Hp & Hpwf).
-      exists e, cs. rewrite Hv1. simpl. rewrite Hv2. simpl. rewrite Hp. simpl. split; [done |]. split.
-      - intros env Hs1 Hs2. apply Hpwf.
-        destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
-        destruct (view_sort cfg env ct2 K e2 v2 H2 Hv2 Hs2) as (l2 & c2 & He2).
+    gen_path (let* v1 := view cfg ct1 K e1 in let* v2 := view cfg ct2 K e2 in
+              project cfg K rt (bits2_body K v1 v2)) as Hgen.
+    { gen_exec.
+      - intros env Hs1 Hs2. apply Hwf.
+        sort_inv Hs1 as (l1 & c1 & He1).
+        sort_inv Hs2 as (l2 & c2 & He2).
         destruct (eval_bits2_body env K v1 v2 l1 l2 c1 c2 He1 He2) as (l & r & Hr & _). by eexists.
       - intros env a1 a2 v Ha1 Ha2 Hs Hv.
-        destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite Hk1 in Hn; injection Hn as <-; lia) Ha1)
-          as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-        destruct (view_arg cfg env ct2 K e2 a2 Hcfg H2 ltac:(intros ? Hn; rewrite Hk2 in Hn; injection Hn as <-; lia) Ha2)
-          as (v2' & y & l2 & c2 & Hv2' & -> & He2 & Hl2 & Hc2 & Hy).
-        rewrite Hv1 in Hv1'. injection Hv1' as <-. rewrite Hv2 in Hv2'. injection Hv2' as <-.
+        arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
+        arg_inv Ha2 as (y & l2 & c2 & -> & He2 & Hl2 & Hc2 & Hy).
         destruct (Hsem _ _ _ Hs) as (r & Hr & ->).
-        destruct (lift2_Some f x y r (Hg _ _ _ Hr)) as (y' & Hyn & Huy & ->).
+        destruct (lift2_Some f x y r (Hgf _ _ _ Hr)) as (y' & Hyn & Huy & ->).
         destruct (eval_bits2_body env K v1 v2 l1 l2 c1 c2 He1 He2) as (l & z & Hz & Hul & Hzv).
-        eapply project_ok; [done | done | exact Hp | exact Hz | | | | done].
+        eapply project_ok; [done | done | exact Hg | exact Hz | | | | done].
         + simpl. by rewrite Hul.
         + rewrite Hzv by lia. rewrite Hl1, N2Z.id, Hc1, Hc2.
           transitivity (bv_unsigned (f _ (bvn_val x) y')); [| done]. by rewrite Hf, Huy.
@@ -274,22 +316,21 @@ Section bits2.
     all: destruct rt; try discriminate; try (rewrite Hk1, Hk2; exact Hgen).
     (* All fixed-width *)
     destruct (N.eqb_spec n n1) as [<- | Hne1]; destruct (N.eqb_spec n0 n) as [<- | Hne2]; simpl.
-    { do 2 eexists. split; [reflexivity |]. split.
-      + intros env Hs1 Hs2. destruct (has_sort_bv _ _ _ Hs1) as (x & Hx). destruct (has_sort_bv _ _ _ Hs2) as (y & Hy).
+    { gen_exec.
+      + intros env Hs1 Hs2. sort_inv Hs1 as (x & Hx). sort_inv Hs2 as (y & Hy).
         eapply fbits_wf. exact (eval_binop env op e1 e2 _ x y Hx Hy).
       + intros env a1 a2 v Ha1 Ha2 Hs Hv.
-        destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->). destruct (fbits_value _ _ _ _ _ Ha2) as (y & Hy & ->).
+        arg_inv Ha1 as (x & Hx & ->). arg_inv Ha2 as (y & Hy & ->).
         destruct (Hsem _ _ _ Hs) as (r & Hr & ->).
-        destruct (lift2_Some f x y r (Hg _ _ _ Hr)) as (y' & _ & Huy & ->).
+        destruct (lift2_Some f x y r (Hgf _ _ _ Hr)) as (y' & _ & Huy & ->).
         eapply fbits_ok; [exact (eval_binop env op e1 e2 _ x y Hx Hy) | | done].
         transitivity (bv_unsigned (f _ x y')); [| done]. rewrite Hop, Hf. do 2 f_equal. symmetry. exact Huy. }
     (* Mismatched widths: impossible for valid values, but still well-sorted *)
-    all: do 2 eexists; (split; [reflexivity |]); split;
-      [intros env _ _; eapply fbits_wf; apply eval_lit_Z |].
+    all: gen_exec; [intros env _ _; eapply fbits_wf; apply eval_lit_Z |].
     all: intros env a1 a2 v Ha1 Ha2 Hs Hv;
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->); destruct (fbits_value _ _ _ _ _ Ha2) as (y & Hy & ->);
+      arg_inv Ha1 as (x & Hx & ->); arg_inv Ha2 as (y & Hy & ->);
       destruct (Hsem _ _ _ Hs) as (r & Hr & ->);
-      destruct (lift2_Some f x y r (Hg _ _ _ Hr)) as (y' & Hyn & _ & ->);
+      destruct (lift2_Some f x y r (Hgf _ _ _ Hr)) as (y' & Hyn & _ & ->);
       simpl in Hyn, Hv; lia.
   Qed.
 End bits2.
@@ -345,28 +386,19 @@ Section bits1.
     implements p gen_bits1.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements1; [exact Hargs |].
-    intros cfg ct1 rt e1 Hcfg H1 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     apply subtyp_bits_is_bits in H1, Hrt.
     destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-    assert (Hgen :
-      ∃ e cs, (let* v1 := view cfg ct1 K e1 in project cfg K rt (bits1_body K v1)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-        (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → p.(prim_sem) [v1] = Some v → valid rt v →
-           result_ok cfg env rt e cs v)).
-    { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-      destruct (project_total cfg K rt (bits1_body K v1) Hrt) as (e & cs & Hp & Hpwf).
-      exists e, cs. rewrite Hv1. simpl. rewrite Hp. simpl. split; [done |]. split.
-      - intros env Hs1. apply Hpwf.
-        destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
+    gen_path (let* v1 := view cfg ct1 K e1 in project cfg K rt (bits1_body K v1)) as Hgen.
+    { gen_exec.
+      - intros env Hs1. apply Hwf.
+        sort_inv Hs1 as (l1 & c1 & He1).
         destruct (eval_bits1_body env K v1 l1 c1 He1) as (l & r & Hr & _). by eexists.
       - intros env a1 v Ha1 Hs Hv.
-        destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-          as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-        rewrite Hv1 in Hv1'. injection Hv1' as <-.
+        arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
         rewrite (Hsem _ _ Hs) in Hv |- *.
         destruct (eval_bits1_body env K v1 l1 c1 He1) as (l & z & Hz & Hul & Hzv).
-        eapply project_ok; [done | done | exact Hp | exact Hz | | | | done].
+        eapply project_ok; [done | done | exact Hg | exact Hz | | | | done].
         + simpl. by rewrite Hul.
         + rewrite Hzv by lia. rewrite Hl1, N2Z.id, Hc1.
           transitivity (bv_unsigned (f _ (bvn_val x))); [| done]. by rewrite Hf.
@@ -375,17 +407,17 @@ Section bits1.
     destruct ct1; try discriminate; try (rewrite HK; exact Hgen).
     all: destruct rt; try discriminate; try (rewrite HK; exact Hgen).
     destruct (N.eqb_spec n n0) as [<- | Hne].
-    - do 2 eexists. split; [reflexivity |]. split.
-      + intros env Hs1. destruct (has_sort_bv _ _ _ Hs1) as (x & Hx).
+    - gen_exec.
+      + intros env Hs1. sort_inv Hs1 as (x & Hx).
         eapply fbits_wf. exact (eval_unop env op e1 _ x Hx).
       + intros env a1 v Ha1 Hs Hv.
-        destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
+        arg_inv Ha1 as (x & Hx & ->).
         rewrite (Hsem _ _ Hs).
         eapply fbits_ok; [exact (eval_unop env op e1 _ x Hx) | | done].
         transitivity (bv_unsigned (f _ x)); [| done]. by rewrite Hop, Hf.
-    - do 2 eexists. split; [reflexivity |]. split; [intros env _; eapply fbits_wf; apply eval_lit_Z |].
+    - gen_exec; [intros env _; eapply fbits_wf; apply eval_lit_Z |].
       intros env a1 v Ha1 Hs Hv.
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
+      arg_inv Ha1 as (x & Hx & ->).
       rewrite (Hsem _ _ Hs) in Hv. simpl in Hv. lia.
   Qed.
 End bits1.
@@ -402,12 +434,6 @@ Proof. apply wrap_unsigned_eq, bv_or_unsigned. Qed.
 Lemma Hf_xor n (x y : bv n) : bv_unsigned (bv_xor x y) = bv_wrap n (Z.lxor (bv_unsigned x) (bv_unsigned y)).
 Proof. apply wrap_unsigned_eq, bv_xor_unsigned. Qed.
 
-Ltac bits2_sem_tac :=
-  intros ? ? ? H; simpl in H;
-  match type of H with
-  | (V_bitvector <$> ?r) = Some _ => destruct r eqn:?; simpl in H; [injection H as <-; eauto | discriminate]
-  end.
-
 Definition gen_and_bits := gen_bits2 Bvand.
 Definition gen_or_bits := gen_bits2 Bvor.
 Definition gen_xor_bits := gen_bits2 Bvxor.
@@ -417,43 +443,43 @@ Definition gen_not_bits := gen_bits1 Bvnot.
 
 Theorem gen_and_bits_correct : implements and_bits_prim gen_and_bits.
 Proof.
-  eapply (gen_bits2_correct (λ n, bv_and) Bvand Z.land Hf_and Hf_and); [done | done | bits2_sem_tac | done].
+  eapply (gen_bits2_correct (λ n, bv_and) Bvand Z.land Hf_and Hf_and); [done | done | solve_sem | done].
 Qed.
 
 Theorem gen_or_bits_correct : implements or_bits_prim gen_or_bits.
 Proof.
-  eapply (gen_bits2_correct (λ n, bv_or) Bvor Z.lor Hf_or Hf_or); [done | done | bits2_sem_tac | done].
+  eapply (gen_bits2_correct (λ n, bv_or) Bvor Z.lor Hf_or Hf_or); [done | done | solve_sem | done].
 Qed.
 
 Theorem gen_xor_bits_correct : implements xor_bits_prim gen_xor_bits.
 Proof.
-  eapply (gen_bits2_correct (λ n, bv_xor) Bvxor Z.lxor Hf_xor Hf_xor); [done | done | bits2_sem_tac | done].
+  eapply (gen_bits2_correct (λ n, bv_xor) Bvxor Z.lxor Hf_xor Hf_xor); [done | done | solve_sem | done].
 Qed.
 
 Theorem gen_add_bits_correct : implements add_bits_prim gen_add_bits.
 Proof.
   eapply (gen_bits2_correct (λ n, bv_add) Bvadd Z.add (λ n, bv_add_unsigned) (λ n, bv_add_unsigned));
-    [done | done | bits2_sem_tac | done].
+    [done | done | solve_sem | done].
 Qed.
 
 Theorem gen_sub_bits_correct : implements sub_bits_prim gen_sub_bits.
 Proof.
   eapply (gen_bits2_correct (λ n, bv_sub) Bvsub Z.sub (λ n, bv_sub_unsigned) (λ n, bv_sub_unsigned));
-    [done | done | bits2_sem_tac | done].
+    [done | done | solve_sem | done].
 Qed.
 
 Theorem gen_not_bits_correct : implements not_bits_prim gen_not_bits.
 Proof.
   eapply (gen_bits1_correct (λ n, bv_not) Bvnot Z.lnot (λ n, bv_not_unsigned) (λ n, bv_not_unsigned));
     [done | done |].
-  intros x v H. simpl in H. by injection H as <-.
+  solve_sem.
 Qed.
 
 (** ** Operations on a bitvector and an integer *)
 
 Section bits_int.
   Context (g : bvn → Z → bvn) (op : binop) (F : Z → Z → Z).
-  Context (Hg : ∀ x i, bvn_n (g x i) = bvn_n x ∧ bvn_unsigned (g x i) = bv_wrap (bvn_n x) (F (bvn_unsigned x) i)).
+  Context (Hgs : ∀ x i, bvn_n (g x i) = bvn_n x ∧ bvn_unsigned (g x i) = bv_wrap (bvn_n x) (F (bvn_unsigned x) i)).
   Context (Hop : ∀ n (x y : bv n), bv_unsigned (SmtExp.eval_binop op x y) = bv_wrap n (F (bv_unsigned x) (bv_unsigned y))).
   (** [F] is well defined modulo [2^K] in its second argument. *)
   Context (HF : ∀ l K a b, (l ≤ K)%N → bv_wrap l (F a (bv_wrap K b)) = bv_wrap l (F a b)).
@@ -518,33 +544,23 @@ Section bits_int.
     implements p gen_bits_int.
   Proof.
     intros Hargs Hret Hsem.
-    eapply implements2; [exact Hargs |].
-    intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt.
+    implements_intro.
     apply subtyp_bits_is_bits in H1, Hrt.
     destruct (subtyp_int_width cfg ct2 H2) as (m & Hm).
     destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-    assert (Hgen :
-      ∃ e cs, (let* v1 := view cfg ct1 K e1 in project cfg K rt (bits_int_body K m v1 e2)) = Ok (e, cs) ∧
-        (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-                result_wf cfg env rt e cs) ∧
-        (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-           p.(prim_sem) [v1; v2] = Some v → valid rt v → result_ok cfg env rt e cs v)).
-    { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-      destruct (project_total cfg K rt (bits_int_body K m v1 e2) Hrt) as (e & cs & Hp & Hpwf).
-      exists e, cs. rewrite Hv1. simpl. rewrite Hp. simpl. split; [done |]. split.
-      - intros env Hs1 Hs2. apply Hpwf.
-        destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
-        destruct (int_has_sort cfg env ct2 m e2 Hm Hs2) as (x & Hx).
+    gen_path (let* v1 := view cfg ct1 K e1 in project cfg K rt (bits_int_body K m v1 e2)) as Hgen.
+    { gen_exec.
+      - intros env Hs1 Hs2. apply Hwf.
+        sort_inv Hs1 as (l1 & c1 & He1).
+        sort_inv Hs2 as (x & Hx).
         destruct (eval_bits_int_body env K m v1 e2 l1 c1 x He1 Hx) as (l & r & Hr & _). by eexists.
       - intros env a1 a2 v Ha1 Ha2 Hs Hv.
-        destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-          as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-        rewrite Hv1 in Hv1'. injection Hv1' as <-.
-        destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (i & y & -> & Hy & Hsy & _).
+        arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
+        arg_inv Ha2 as (i & y & -> & Hy & Hsy & _).
         rewrite (Hsem _ _ _ Hs) in Hv |- *.
-        destruct (Hg x i) as (Hgn & Hgu).
+        destruct (Hgs x i) as (Hgn & Hgu).
         destruct (eval_bits_int_body env K m v1 e2 l1 c1 y He1 Hy) as (l & z & Hz & Hul & Hzv).
-        eapply project_ok; [done | done | exact Hp | exact Hz | | | | done].
+        eapply project_ok; [done | done | exact Hg | exact Hz | | | | done].
         + rewrite Hul, Hl1, Hgn. done.
         + rewrite Hzv by lia. rewrite Hl1, N2Z.id, Hc1, Hsy, Hgu. done.
         + rewrite Hgn. done. }
@@ -552,24 +568,24 @@ Section bits_int.
     destruct ct1; try discriminate; try (rewrite HK; exact Hgen).
     all: destruct rt; try discriminate; try (rewrite HK; exact Hgen).
     destruct (N.eqb_spec n n0) as [<- | Hne].
-    - do 2 eexists. split; [reflexivity |]. split.
-      + intros env Hs1 Hs2. destruct (has_sort_bv _ _ _ Hs1) as (x & Hx).
-        destruct (int_has_sort cfg env ct2 m e2 Hm Hs2) as (y & Hy).
+    - gen_exec.
+      + intros env Hs1 Hs2. sort_inv Hs1 as (x & Hx).
+        sort_inv Hs2 as (y & Hy).
         destruct (unsigned_cast_int m n e2 y env Hy) as (i & Hi & _).
         eapply fbits_wf. exact (eval_binop env op e1 _ _ x i Hx Hi).
       + intros env a1 a2 v Ha1 Ha2 Hs Hv.
-        destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
-        destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (j & y & -> & Hy & Hsy & _).
+        arg_inv Ha1 as (x & Hx & ->).
+        arg_inv Ha2 as (j & y & -> & Hy & Hsy & _).
         rewrite (Hsem _ _ _ Hs) in Hv |- *.
         destruct (unsigned_cast_int m n e2 y env Hy) as (i & Hi & Hui).
-        destruct (Hg x j) as (Hgn & Hgu).
+        destruct (Hgs x j) as (Hgn & Hgu).
         eapply fbits_ok; [exact (eval_binop env op e1 _ _ x i Hx Hi) | | done].
         rewrite Hop, Hui, Hgu, Hsy. simpl. by apply HF.
-    - do 2 eexists. split; [reflexivity |]. split; [intros env _ _; eapply fbits_wf; apply eval_lit_Z |].
+    - gen_exec; [intros env _ _; eapply fbits_wf; apply eval_lit_Z |].
       intros env a1 a2 v Ha1 Ha2 Hs Hv.
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->).
-      destruct (int_arg cfg env ct2 m e2 a2 Hm Ha2) as (j & y & -> & _).
-      rewrite (Hsem _ _ _ Hs) in Hv. destruct (Hg x j) as (Hgn & _). simpl in Hv, Hgn. exfalso. lia.
+      arg_inv Ha1 as (x & Hx & ->).
+      arg_inv Ha2 as (j & y & -> & _).
+      rewrite (Hsem _ _ _ Hs) in Hv. destruct (Hgs x j) as (Hgn & _). simpl in Hv, Hgn. exfalso. lia.
   Qed.
 End bits_int.
 
@@ -592,14 +608,14 @@ Theorem gen_add_bits_int_correct : implements add_bits_int_prim gen_add_bits_int
 Proof.
   eapply (gen_bits_int_correct PrimBits.add_bits_int Bvadd Z.add);
     [intros x i; split; [done | apply bv_add_Z_unsigned] | intros; apply bv_add_unsigned | exact HF_add | done | done |].
-  intros x i v H. simpl in H. by injection H as <-.
+  solve_sem.
 Qed.
 
 Theorem gen_sub_bits_int_correct : implements sub_bits_int_prim gen_sub_bits_int.
 Proof.
   eapply (gen_bits_int_correct PrimBits.sub_bits_int Bvsub Z.sub);
     [intros x i; split; [done | apply bv_sub_Z_unsigned] | intros; apply bv_sub_unsigned | exact HF_sub | done | done |].
-  intros x i v H. simpl in H. by injection H as <-.
+  solve_sem.
 Qed.
 
 (** ** Equality *)
@@ -644,32 +660,21 @@ Theorem gen_eq_bits_gen_correct (p : prim) (neg : bool) :
   implements p (gen_eq_bits_gen neg).
 Proof.
   intros Hargs Hret Hsem.
-  eapply implements2; [exact Hargs |].
-  intros cfg ct1 ct2 rt e1 e2 Hcfg H1 H2 Hrt. rewrite Hret in Hrt. destruct rt; try contradiction.
+  implements_intro. destruct rt; try contradiction.
   apply subtyp_bits_is_bits in H1, H2.
   destruct (is_bits_bits_max cfg ct1 H1) as (k1 & Hk1).
   destruct (is_bits_bits_max cfg ct2 H2) as (k2 & Hk2).
   set (K := N.max k1 k2).
-  assert (Hgen :
-    ∃ e cs, (let* v1 := view cfg ct1 K e1 in let* v2 := view cfg ct2 K e2 in
-             ret (eq_result neg (Eq v1 v2))) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → has_sort env e2 (ctyp_sort cfg ct2) →
-              result_wf cfg env CT_bool e cs) ∧
-      (∀ env v1 v2 v, arg_ok cfg env ct1 e1 v1 → arg_ok cfg env ct2 e2 v2 →
-         p.(prim_sem) [v1; v2] = Some v → valid CT_bool v → result_ok cfg env CT_bool e cs v)).
-  { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-    destruct (view_total cfg ct2 K e2 H2) as (v2 & Hv2 & _).
-    do 2 eexists. rewrite Hv1. simpl. rewrite Hv2. simpl. split; [reflexivity |]. split.
+  gen_path (let* v1 := view cfg ct1 K e1 in let* v2 := view cfg ct2 K e2 in
+            ret (eq_result neg (Eq v1 v2))) as Hgen.
+  { gen_exec.
     - intros env Hs1 Hs2. split; [| constructor].
-      destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
-      destruct (view_sort cfg env ct2 K e2 v2 H2 Hv2 Hs2) as (l2 & c2 & He2).
+      sort_inv Hs1 as (l1 & c1 & He1).
+      sort_inv Hs2 as (l2 & c2 & He2).
       eexists. split; [apply eval_eq_result; simpl; rewrite He1, He2; simpl; by rewrite decide_True | done].
     - intros env a1 a2 v Ha1 Ha2 Hs Hv.
-      destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite Hk1 in Hn; injection Hn as <-; lia) Ha1)
-        as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-      destruct (view_arg cfg env ct2 K e2 a2 Hcfg H2 ltac:(intros ? Hn; rewrite Hk2 in Hn; injection Hn as <-; lia) Ha2)
-        as (v2' & y & l2 & c2 & Hv2' & -> & He2 & Hl2 & Hc2 & Hy).
-      rewrite Hv1 in Hv1'. injection Hv1' as <-. rewrite Hv2 in Hv2'. injection Hv2' as <-.
+      arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
+      arg_inv Ha2 as (y & l2 & c2 & -> & He2 & Hl2 & Hc2 & Hy).
       rewrite (Hsem _ _ _ Hs).
       apply result_ok_no_checks; [| done]. intros _. apply bool_repr, eval_eq_result.
       simpl. rewrite He1, He2. simpl. rewrite decide_True by done.
@@ -681,21 +686,21 @@ Proof.
   destruct ct1; try discriminate; try (rewrite Hk1, Hk2; exact Hgen).
   all: destruct ct2; try discriminate; try (rewrite Hk1, Hk2; exact Hgen).
   destruct (N.eqb_spec n n0) as [<- | Hne].
-  - do 2 eexists. split; [reflexivity |]. split.
+  - gen_exec.
     + intros env Hs1 Hs2. split; [| constructor].
-      destruct (has_sort_bv _ _ _ Hs1) as (x & Hx). destruct (has_sort_bv _ _ _ Hs2) as (y & Hy).
+      sort_inv Hs1 as (x & Hx). sort_inv Hs2 as (y & Hy).
       eexists. split; [apply eval_eq_result; exact (eval_eq_bv env e1 e2 _ x y Hx Hy) | done].
     + intros env a1 a2 v Ha1 Ha2 Hs Hv.
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->). destruct (fbits_value _ _ _ _ _ Ha2) as (y & Hy & ->).
+      arg_inv Ha1 as (x & Hx & ->). arg_inv Ha2 as (y & Hy & ->).
       rewrite (Hsem _ _ _ Hs).
       apply result_ok_no_checks; [| done]. intros _. apply bool_repr, eval_eq_result.
       rewrite (eval_eq_bv env e1 e2 _ x y Hx Hy). do 3 f_equal.
       unfold PrimBits.eq_bits. simpl. rewrite N.eqb_refl. simpl.
       case_bool_decide; symmetry; [by apply Z.eqb_eq | by apply Z.eqb_neq].
-  - do 2 eexists. split; [reflexivity |]. split.
+  - gen_exec.
     + intros env _ _. split; [by eexists | constructor].
     + intros env a1 a2 v Ha1 Ha2 Hs Hv.
-      destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->). destruct (fbits_value _ _ _ _ _ Ha2) as (y & Hy & ->).
+      arg_inv Ha1 as (x & Hx & ->). arg_inv Ha2 as (y & Hy & ->).
       rewrite (Hsem _ _ _ Hs).
       apply result_ok_no_checks; [| done]. intros _. apply bool_repr.
       simpl. unfold PrimBits.eq_bits. simpl.
@@ -708,19 +713,16 @@ Definition gen_neq_bits := gen_eq_bits_gen true.
 Theorem gen_eq_bits_correct : implements eq_bits_prim gen_eq_bits.
 Proof.
   apply gen_eq_bits_gen_correct; [done | done |].
-  intros x y v H. simpl in H. unfold when in H. case_match; [by injection H as <- | discriminate].
+  solve_sem.
 Qed.
 
 Theorem gen_neq_bits_correct : implements neq_bits_prim gen_neq_bits.
 Proof.
   apply gen_eq_bits_gen_correct; [done | done |].
-  intros x y v H. simpl in H. unfold when in H. case_match; [by injection H as <- | discriminate].
+  solve_sem.
 Qed.
 
 (** ** Length *)
-
-Lemma bind_Ok_nil {A B} (x : A) (f : A → gen B) : bind (Ok (x, [])) f = f x.
-Proof. unfold bind. destruct (f x) as [[] |]; done. Qed.
 
 Definition gen_length : generator := λ cfg cts rt es,
   match cts, es with
@@ -748,26 +750,16 @@ Qed.
 
 Theorem gen_length_correct : implements length_prim gen_length.
 Proof.
-  eapply implements1; [reflexivity |].
-  intros cfg ct1 rt e1 Hcfg H1 Hrt. simpl in Hrt.
+  implements_intro.
   apply subtyp_bits_is_bits in H1.
   destruct (is_bits_bits_max cfg ct1 H1) as (K & HK).
-  assert (Hgen :
-    ∃ e cs, (let* v1 := view cfg ct1 K e1 in resize cfg (CT_fint (required_width K)) rt (Sbv_len v1)) = Ok (e, cs) ∧
-      (∀ env, has_sort env e1 (ctyp_sort cfg ct1) → result_wf cfg env rt e cs) ∧
-      (∀ env v1 v, arg_ok cfg env ct1 e1 v1 → prim_sem length_prim [v1] = Some v → valid rt v →
-         result_ok cfg env rt e cs v)).
-  { destruct (view_total cfg ct1 K e1 H1) as (v1 & Hv1 & _).
-    destruct (resize_total cfg (CT_fint (required_width K)) rt ST_int (Sbv_len v1) I Hrt) as (e & cs & Hg & Hwf).
-    exists e, cs. rewrite Hv1, bind_Ok_nil, Hg. split; [done |]. split.
+  gen_path (let* v1 := view cfg ct1 K e1 in resize cfg (CT_fint (required_width K)) rt (Sbv_len v1)) as Hgen.
+  { gen_exec.
     - intros env Hs1. apply Hwf.
-      destruct (view_sort cfg env ct1 K e1 v1 H1 Hv1 Hs1) as (l1 & c1 & He1).
+      sort_inv Hs1 as (l1 & c1 & He1).
       eexists. split; [exact (eval_sbv_len env v1 K l1 c1 He1) | done].
     - intros env a1 v Ha1 Hs Hv.
-      destruct (view_arg cfg env ct1 K e1 a1 Hcfg H1 ltac:(intros ? Hn; rewrite HK in Hn; injection Hn as <-; lia) Ha1)
-        as (v1' & x & l1 & c1 & Hv1' & -> & He1 & Hl1 & Hc1 & Hx).
-      rewrite Hv1 in Hv1'. injection Hv1' as <-.
-      simpl in Hs. injection Hs as <-.
+      arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx). sem_inv Hs.
       assert (Hr : in_signed_range (required_width K) (Z.of_N (bvn_n x))) by (apply length_in_range; lia).
       eapply (resize_ok cfg env (CT_fint (required_width K)) rt ST_int); [done | done | done | exact Hg | | done].
       eapply fint_arg_ok; [exact (eval_sbv_len env v1 K l1 c1 He1) | | done].
@@ -777,6 +769,6 @@ Proof.
   destruct (fold_total cfg rt (Z.of_N n) Hrt) as (e & cs & Hg & Hwf).
   exists e, cs. split; [done |]. split; [intros env _; apply Hwf |].
   intros env a1 v Ha1 Hs Hv.
-  destruct (fbits_value _ _ _ _ _ Ha1) as (x & Hx & ->). simpl in Hs. injection Hs as <-.
+  arg_inv Ha1 as (x & Hx & ->). sem_inv Hs.
   by eapply fold_ok.
 Qed.

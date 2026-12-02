@@ -597,3 +597,28 @@ Proof. spec_ex. Qed.
 
 Example sub_nat_ex : prim_sem sub_nat_prim [V_int 2; V_int 5] = Some (V_int 0).
 Proof. spec_ex. Qed.
+
+(** ** Inverting the semantics *)
+
+(** [sem_inv H], for [H : prim_sem p vs = Some v], computes [prim_sem],
+case splits on each match it is stuck on, discarding the cases where
+it is [None], and finally substitutes the result for [v]. The guards
+of the cases are kept as hypotheses named [Hpre]. *)
+Ltac sem_inv H :=
+  simpl in H; unfold when in H;
+  repeat lazymatch type of H with
+  | Some _ = Some ?v => is_var v; injection H as <-
+  | Some _ = Some _ => injection H as H; subst
+  | None = Some _ => discriminate H
+  | context [fmap _ ?r] => let E := fresh "Hpre" in destruct r eqn:E; simpl in H
+  | context [match ?x with _ => _ end] =>
+      first [ is_var x; destruct x; simpl in H
+            | let E := fresh "Hpre" in destruct x eqn:E; simpl in H ]
+  end.
+
+(** [solve_sem] proves the usual side conditions on the semantics of a
+primitive, of the form [∀ xs v, prim_sem p vs = Some v → Q]. *)
+Ltac solve_sem :=
+  intros;
+  lazymatch goal with H : prim_sem _ _ = Some _ |- _ => sem_inv H end;
+  first [ by eauto | bool_to_prop; repeat split; first [done | lia] ].
