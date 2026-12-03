@@ -1304,36 +1304,38 @@ module Make (C : CONFIG) = struct
         let finish_match_label = label "finish_match_" in
         let compile_case is_last (apat, guard, body, case_uannot) =
           let case_label = label "case_" in
-          if is_dead_aexp body then [ilabel case_label]
+          let trivial_guard =
+            match guard with
+            | AE_aux (AE_val (AV_lit (L_aux (L_true, _), _)), _)
+            | AE_aux (AE_val (AV_cval (V_lit (V_bool true, CT_bool), _)), _) ->
+                true
+            | _ -> false
+          in
+          (* If we are at the last case of a complete match, the final destructuring can never fail
+             so just make it a no-op. Note that it is important we do this, rather than just keep the
+             jump that is never taken, otherwise we confuse targets like Sail->SV which linearize the
+             control flow graph. *)
+          let pre_destructure, destructure, destructure_cleanup, ctx =
+            compile_match ctx apat cval (fun l b ->
+                if is_last && is_complete then icomment "complete" else ijump l b case_label
+            )
+          in
+          let guard_setup, guard_call, guard_cleanup = compile_aexp ctx guard in
+          let gs = ngensym () in
+          let guard =
+            if not trivial_guard then
+              guard_setup
+              @ [idecl l CT_bool gs; guard_call (CL_id (gs, CT_bool))]
+              @ guard_cleanup
+              @ [iif l (V_call (Bnot, [V_id (gs, CT_bool)])) (destructure_cleanup @ [igoto case_label]) []]
+            else []
+          in
+          if is_dead_aexp body then
+            [iblock (pre_destructure @ destructure @ guard @ destructure_cleanup); ilabel case_label]
           else (
-            let trivial_guard =
-              match guard with
-              | AE_aux (AE_val (AV_lit (L_aux (L_true, _), _)), _)
-              | AE_aux (AE_val (AV_cval (V_lit (V_bool true, CT_bool), _)), _) ->
-                  true
-              | _ -> false
-            in
-            (* If we are at the last case of a complete match, the final destructuring can never fail
-               so just make it a no-op. Note that it is important we do this, rather than just keep the
-               jump that is never taken, otherwise we confuse targets like Sail->SV which linearize the
-               control flow graph. *)
-            let pre_destructure, destructure, destructure_cleanup, ctx =
-              compile_match ctx apat cval (fun l b ->
-                  if is_last && is_complete then icomment "complete" else ijump l b case_label
-              )
-            in
-            let guard_setup, guard_call, guard_cleanup = compile_aexp ctx guard in
             let body_setup, body_call, body_cleanup = compile_aexp ctx body in
-            let gs = ngensym () in
             let case_instrs =
-              pre_destructure @ destructure
-              @ ( if not trivial_guard then
-                    guard_setup
-                    @ [idecl l CT_bool gs; guard_call (CL_id (gs, CT_bool))]
-                    @ guard_cleanup
-                    @ [iif l (V_call (Bnot, [V_id (gs, CT_bool)])) (destructure_cleanup @ [igoto case_label]) []]
-                  else []
-                )
+              pre_destructure @ destructure @ guard
               @ (if num_cases > 1 then coverage_branch_target_taken ctx branch_id body else [])
               @ body_setup
               @ [body_call (CL_id (case_return_id, ctyp))]
