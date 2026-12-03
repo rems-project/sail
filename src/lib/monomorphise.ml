@@ -3946,7 +3946,14 @@ module BitvectorSizeCasts = struct
               let exps' = match List.rev exps with [] -> [] | final :: l -> aux final (typ, target_typ) :: l in
               E_aux (E_block (List.rev exps'), ann)
           | E_aux (E_tuple exps, (l, ann)) -> (
-              match (Env.expand_synonyms exp_env typ, Env.expand_synonyms exp_env target_typ) with
+              (* Size monomorphisation should remove existentially bound type variables in
+                 bitvectors, but there may be other types with them *)
+              let target_typ =
+                match Env.expand_synonyms exp_env target_typ with
+                | Typ_aux (Typ_exist (kopts, nc, typ'), _) -> typ'
+                | typ' -> typ'
+              in
+              match (Env.expand_synonyms exp_env typ, target_typ) with
               | Typ_aux (Typ_tuple src_typs, _), Typ_aux (Typ_tuple tgt_typs, _) ->
                   E_aux (E_tuple (List.map2 aux exps (List.combine src_typs tgt_typs)), (l, ann))
               | _ ->
