@@ -1068,9 +1068,9 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
   (* Preserve short-circuiting; merely putting an arrow on the rhs would lift it out *)
   | E_app (Id_aux (((And_bool | Or_bool) as f), _), [lhs; rhs]) when has_effect rhs ->
       let op = match f with And_bool -> "<&&>" | _ -> "<||>" in
-      let arrow sub = if as_monadic then sub else parens (leftarrow ^^ parens sub) in
+      let arrow sub = if as_monadic then sub else leftarrow ^^ parens sub in
       let d_rhs = wrap_with_do false true (doc_exp true ctx rhs) in
-      arrow (d_of_arg ~with_arrow:false ctx lhs ^^ space ^^ string op ^^ space ^^ d_rhs)
+      parens (arrow (d_of_arg ~with_arrow:false ctx lhs ^^ space ^^ string op ^^ space ^^ d_rhs))
   | E_app (f, args) -> (
       let _, f_typ = Env.get_val_spec f env in
       let _, f_typ' = if Env.is_union_constructor f env then Env.get_union_id f env else Env.get_val_spec f env in
