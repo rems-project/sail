@@ -62,6 +62,18 @@ From Sail Require PrimReal.
 From Sail Require PrimString.
 From Sail Require PrimVector.
 From Sail Require Import Semantics.
+From Sail Require Smt.SmtCtyp.
+From Sail Require Smt.SmtExp.
+From Sail Require Smt.SmtGen.
+From Sail Require Smt.SmtPrims.
+From Sail Require Smt.SmtResize.
+From Sail Require Smt.SmtInt.
+From Sail Require Smt.SmtView.
+From Sail Require Smt.SmtBits.
+From Sail Require Smt.SmtExtend.
+From Sail Require Smt.SmtShift.
+From Sail Require Smt.SmtIndex.
+From Sail Require Smt.SmtConv.
 From Sail Require Import ValueType.
 From Sail Require Import Domain.TransferBitvectorInterval.
 From Sail Require ZAst.
@@ -77,6 +89,18 @@ Separate Extraction
   PrimString
   PrimVector
   Semantics.Make
+  Smt.SmtCtyp
+  Smt.SmtExp
+  Smt.SmtGen
+  Smt.SmtPrims
+  Smt.SmtResize
+  Smt.SmtInt
+  Smt.SmtView
+  Smt.SmtBits
+  Smt.SmtExtend
+  Smt.SmtShift
+  Smt.SmtIndex
+  Smt.SmtConv
   TransferBitvectorInterval.Ops
   ZAst.ExpBuilder
   ZAst.Make

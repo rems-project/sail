@@ -1,7 +1,9 @@
 [@@@warning "-a"]
+open BinInt
 open BinNat
 open BinPos
 open Compare_dec
+open Datatypes
 open PeanoNat
 open Base
 
@@ -53,4 +55,28 @@ module N =
 
   let eq_dec =
     N.eq_dec
+
+  (** val le_dec : (Big_int_Z.big_int, Big_int_Z.big_int) coq_RelDecision **)
+
+  let le_dec x y =
+    let filtered_var = N.compare x y in
+    (match filtered_var with
+     | Gt -> false
+     | _ -> true)
+
+  (** val lt_dec : (Big_int_Z.big_int, Big_int_Z.big_int) coq_RelDecision **)
+
+  let lt_dec x y =
+    let filtered_var = N.compare x y in
+    (match filtered_var with
+     | Lt -> true
+     | _ -> false)
+ end
+
+module Z =
+ struct
+  (** val eq_dec : (Big_int_Z.big_int, Big_int_Z.big_int) coq_RelDecision **)
+
+  let eq_dec =
+    Z.eq_dec
  end

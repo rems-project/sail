@@ -17,7 +17,6 @@ skip_tests = {
     "real_prop",  # reals
     "split",  # loops
     "vector_example",  # loops
-    "nexp_simp_euclidian",  # division
     "concurrency_interface",  # memory
     "ediv_from_tdiv",  # loops
     "lib_hex_bits_signed",  # verilator bug (in CI, works with latest)
@@ -35,7 +34,6 @@ skip_tests = {
     "test_mono_rewrites",  # verilator bug (in CI, works with latest)
     "const_prop_mut_rec",  # loops
     "register_tuples",
-    "top_let_bind",
 }
 
 
