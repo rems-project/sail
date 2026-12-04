@@ -16,6 +16,10 @@ else
     TEMPLATE=lem-ocaml-template-v2.ml
     LIBRARIES="concurrency_interface_v2 concurrency_interface_mwords_v2 concurrency_interface_bitlists_v2 monadic_combinators_v2 undefined_concurrency_interface_v2"
     mv undefined_override.lem_v2 undefined_override.lem
+  elif grep -q 'Sail2_concurrency_interface' "$1.lem"; then
+    TEMPLATE=lem-ocaml-template-v1.ml
+    LIBRARIES="concurrency_interface concurrency_interface_mwords concurrency_interface_bitlists monadic_combinators undefined_concurrency_interface"
+    mv undefined_override.lem_v1 undefined_override.lem
   else
     TEMPLATE=lem-ocaml-template.ml
     LIBRARIES="prompt prompt_monad undefined"

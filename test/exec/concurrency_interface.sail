@@ -76,7 +76,9 @@ function main() = {
     /* Cycle count primitives */
     sail_end_cycle();
     let c = sail_get_cycle_count();
+    /* Dropped because cycle counts are not supported in Lem and likely to be removed.
     print_int("c = ", c);
+    */
 
     /* Instruction and branch announce events */
     sail_instr_announce(0xABCD_1234);

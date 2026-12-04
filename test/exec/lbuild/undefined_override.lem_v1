@@ -9,7 +9,7 @@ open import Sail2_concurrency_interface
    the modules with the definitions that we're overriding to ensure a
    consistent renaming by Lem. *)
 
-open import Sail2_undefined
+open import Sail2_undefined_concurrency_interface
 
 val internal_pick : forall 'abort 'barrier 'cache_op 'fault 'pa 'tlb_op 'translation_summary 'trans_start 'trans_end 'arch_ak 'regval 'a 'e. list 'a -> monad 'abort 'barrier 'cache_op 'fault 'pa 'tlb_op 'translation_summary 'trans_start 'trans_end 'arch_ak 'regval 'a 'e
 let internal_pick l =
