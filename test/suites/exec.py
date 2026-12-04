@@ -208,6 +208,7 @@ _lem_xfails = {
     "real_prop.sail": "print_real not available for Lem at present",
     "cycle_count_v2.sail": "cycle count not implemented in Lem",
     "constructor247.sail": "don't attempt to support so many constructors in lem -> ocaml builds",
+    "constructor257.sail": "don't attempt to support so many constructors in lem -> ocaml builds",
     "either.sail": "Lem breaks because it has the same name as a library module",
     "poly_outcome.sail": "test doesn't meet Lem library's expectations for the concurrency interface",
     "outcome_impl_int.sail": "unsupported outcome",
@@ -219,6 +220,7 @@ _lem_xfails = {
 @suite("exec.lem", _SUITE_DIR)
 class ExecLemTests(SailTest):
     _mwords_opt = ""
+    _mwords_xfails = {}
 
     def run(self):
         self.banner(f"Testing lem (options: '{self._mwords_opt}')")
@@ -229,8 +231,7 @@ class ExecLemTests(SailTest):
             testdir=_SUITE_DIR,
             expected_failures={
                 **_lem_xfails,
-                "concurrency_interface.sail": "test doesn't meet Lem library's expectations for the concurrency interface",
-                "concurrency_interface_write.sail": "test harness doesn't meet Lem library's expectations for the concurrency interface",
+                **self._mwords_xfails
             },
         )
 
@@ -260,11 +261,31 @@ class ExecLemTests(SailTest):
             step(f"rm -r _lbuild_{basename}")
 
 
-# Note: lots of this will fail at the moment, because it doesn't try to
-# monomorphise the bitvector lengths
 @suite("exec.lem_mwords", _SUITE_DIR)
 class ExecLemMwordsTests(ExecLemTests):
-    _mwords_opt = "--lem-mwords"
+    _mwords_opt = "--auto-mono --lem-mwords"
+    _mwords_xfails = {
+        "config_abstract_bool.sail": "need to propagate config value further",
+        "constrained_args.sail": "outside of --auto-mono's scope (error message could be better, though)",
+        "ctz.sail": "need to propagate type abbrev information further",
+        "exists_tuple_order.sail": "--auto-mono does not case split in tuples",
+        "exists_union_order.sail": "--auto-mono and tuples; presents an internal error we should fix, but unlikely to be a problem",
+        "get_slice_int.sail": "need to inline function (or at least propagate the value in the types) to obtain bitvector size",
+        "hex_bits_backwards.sail": "function with unknown bitvector size; --auto-mono ought to complain",
+        "lib_hex_bits_signed.sail": "function with unknown bitvector size; --auto-mono ought to complain",
+        "issue136.sail": "bug: complains about false dependency on recursive call",
+        "issue429.sail": "need datatype cast after size test",
+        "mini_builtins.sail": "unsupported zero-length bitvector",
+        "nexp_simp_euclidian.sail": "type abbrev issue",
+        "outcome_impl.sail": "outside of monomorphisation's scope (but gives poor error message)",
+        "small_slice.sail": "need to inline function (or at least propagate the value in the types) to obtain bitvector size",
+        "test_mono_rewrites.sail": "the tests are outside scope of monomorphisation (would need to be inlined)",
+        "tuple_tuple_lexp.sail": "BUG: letbind_effects has name capturing problems",
+        "type_fns.sail": "type information propagation required",
+        "type_if_bits.sail": "horrible example, check again after fixing other type-level size information issues",
+        "vector_example.sail": "currently outside scope of monomorphisation",
+        "zero_length_bv.sail": "zero length bitvectors not supported by Lem",
+    }
 
 
 # NB: this is a little sketchy at the moment; in particular, failures might not
