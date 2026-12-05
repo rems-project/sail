@@ -354,7 +354,7 @@ let on_notification ~config notif =
                   let startp = { Sail_file.line = range.start.line; character = range.start.character } in
                   let endp = { Sail_file.line = range.end_.line; character = range.end_.character } in
                   Sail_file.edit_file handle { Sail_file.range = (startp, endp); text }
-              | { range = None; text; _ } -> ignore (Sail_file.editor_take_file ~contents:text file)
+              | { range = None; text; _ } -> Sail_file.write_file ~contents:text handle
             )
             params.contentChanges;
           Sail_file.apply_edits handle;
@@ -384,7 +384,6 @@ let on_notification ~config notif =
       | Some handle ->
           Hashtbl.remove document_asts handle;
           Sail_file.editor_drop_file handle;
-          Sail_file.invalidate_file (Sail_file.Path.actual file);
           unregister_handle handle
       );
       refresh_open_documents ~config ()

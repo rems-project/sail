@@ -920,6 +920,17 @@ def test_watched_symlink_retargets_dependency():
             os.symlink(ws.path(target), alias)
             watched_file(client, alias_uri)
             check(bool(document_diagnostics(client, [uri])[uri]) == has_error, "alias retained its old target")
+
+        client.did_open(alias_uri, DEPENDENCY)
+        document_diagnostics(client, [alias_uri])
+        os.unlink(alias)
+        os.symlink(ws.path("new.sail"), alias)
+        client.did_change(alias_uri, full_change(DEPENDENCY))
+        document_diagnostics(client, [alias_uri])
+        watched_file(client, alias_uri)
+        check(document_diagnostics(client, [uri, alias_uri])[uri], "editor replacement overwrote the new target")
+        client.did_close(alias_uri)
+        check(document_diagnostics(client, [uri])[uri], "closing the buffer changed the new target")
         client.shutdown()
         client.exit()
 

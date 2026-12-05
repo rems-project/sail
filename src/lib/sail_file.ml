@@ -180,15 +180,8 @@ type info = {
   mutable edits : (text_edit * text_edit_size) option Array.t;
 }
 
-let new_info ~owner ~given_path ?canonical_path ~contents () =
-  {
-    owner;
-    given_path;
-    canonical_path = Option.value ~default:(Path.canonicalize given_path) canonical_path;
-    contents;
-    next_edit = 0;
-    edits = Array.make 64 None;
-  }
+let new_info ~owner ~given_path ?(canonical_path = given_path) ~contents () =
+  { owner; given_path; canonical_path; contents; next_edit = 0; edits = Array.make 64 None }
 
 let sail_argv () =
   let actual_argv = Sys.argv in
@@ -451,29 +444,42 @@ let file_to_line_array filename =
     close_in chan;
     Array.init (Queue.length lines) (fun _ -> Queue.take lines)
 
+(* [opened] contains only canonical paths. Keep the spellings of active files
+   separately so a deleted file can still be identified after realpath fails. *)
+let known_paths : (path, handle) Hashtbl.t = Hashtbl.create 64
+
+let lookup_file ~include_missing_disk given_path =
+  match Path.canonicalize given_path with
+  | path -> (path, Hashtbl.find_opt opened path)
+  | exception (Unix.Unix_error (Unix.ENOENT, _, _) as exn) -> (
+      match Hashtbl.find_opt known_paths given_path with
+      | Some handle ->
+          let info = Hashtbl.find files handle in
+          if include_missing_disk || info.owner = Editor then (info.canonical_path, Some handle) else raise exn
+      | None -> raise exn
+    )
+
+let cache_file ~owner ~given_path ~canonical_path ~contents =
+  let handle = new_handle () in
+  Hashtbl.add files handle (new_info ~owner ~given_path ~canonical_path ~contents ());
+  Hashtbl.add opened canonical_path handle;
+  Hashtbl.replace known_paths canonical_path handle;
+  handle
+
+let remember_path given_path handle =
+  if not (Path.is_virtual given_path) then Hashtbl.replace known_paths given_path handle;
+  handle
+
 let open_file given_path =
-  (* An open editor buffer remains usable even if its disk file was deleted. *)
-  let path =
-    match Hashtbl.find_opt opened given_path with
-    | Some handle when (Hashtbl.find files handle).owner = Editor -> given_path
-    | _ -> Path.canonicalize given_path
-  in
-  match Hashtbl.find_opt opened path with
-  | Some handle ->
-      Hashtbl.replace opened given_path handle;
-      handle
+  let path, cached = lookup_file ~include_missing_disk:false given_path in
+  match cached with
+  | Some handle -> remember_path given_path handle
   | None -> (
       match path with
-      | Actual path ->
-          if not (Sys.file_exists path) then raise (Sys_error (path ^ ": No such file or directory"));
-          let contents = file_to_line_array path in
-          let handle = new_handle () in
-          let info = new_info ~owner:Compiler ~given_path ~canonical_path:(Path.Actual path) ~contents () in
-          Hashtbl.add files handle info;
-          Hashtbl.add opened (Path.Actual path) handle;
-          Hashtbl.replace opened given_path handle;
-          handle
-      | Virtual path -> assert false
+      | Actual filename ->
+          let contents = file_to_line_array filename in
+          remember_path given_path (cache_file ~owner:Compiler ~given_path ~canonical_path:path ~contents)
+      | Virtual _ -> assert false
     )
 
 let write_file ~contents handle =
@@ -483,53 +489,40 @@ let write_file ~contents handle =
   info.contents <- contents;
   info.next_edit <- 0
 
+let evict_file handle info =
+  Hashtbl.remove opened info.canonical_path;
+  Hashtbl.filter_map_inplace (fun _ h -> if handle_equal h handle then None else Some h) known_paths
+
 let invalidate_file path =
-  let canonical_path = try Path.canonicalize path with Unix.Unix_error _ -> path in
-  Hashtbl.filter_map_inplace
-    (fun cached_path handle ->
-      let info = Hashtbl.find files handle in
-      if
-        info.owner = Compiler
-        && (not (Path.is_virtual cached_path))
-        && (cached_path = path || info.canonical_path = canonical_path)
-      then None
-      else Some handle
-    )
-    opened
+  if not (Path.is_virtual path) then (
+    match lookup_file ~include_missing_disk:true path with
+    | _, Some handle ->
+        let info = Hashtbl.find files handle in
+        if info.owner = Compiler then evict_file handle info
+    | _ -> ()
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  )
 
 let editor_take_file ~contents path =
-  let path = Path.Actual path in
+  let given_path = Path.Actual path in
+  let canonical_path, cached = lookup_file ~include_missing_disk:true given_path in
   let contents = Array.of_list (String.split_on_char '\n' contents) in
-  match Hashtbl.find_opt opened path with
-  | Some handle ->
-      let info = Hashtbl.find files handle in
-      Hashtbl.replace files handle { info with owner = Editor; contents };
-      handle
-  | None -> (
-      let canonical_path = Path.canonicalize path in
-      let existing = ref None in
-      Hashtbl.iter
-        (fun _ handle ->
-          let info = Hashtbl.find files handle in
-          if info.canonical_path = canonical_path then existing := Some (handle, info)
-        )
-        opened;
-      match !existing with
-      | Some (handle, info) ->
-          Hashtbl.replace files handle { info with owner = Editor; contents };
-          Hashtbl.add opened path handle;
-          handle
-      | None ->
-          let handle = new_handle () in
-          let info = new_info ~owner:Editor ~given_path:path ~canonical_path ~contents () in
-          Hashtbl.add files handle info;
-          Hashtbl.add opened path handle;
-          handle
-    )
+  let handle =
+    match cached with
+    | Some handle ->
+        let info = Hashtbl.find files handle in
+        Hashtbl.replace files handle { info with owner = Editor; contents };
+        handle
+    | None -> cache_file ~owner:Editor ~given_path ~canonical_path ~contents
+  in
+  remember_path given_path handle
 
 let editor_drop_file handle =
   let info = Hashtbl.find files handle in
-  Hashtbl.replace files handle { info with owner = Compiler }
+  if info.owner = Editor then (
+    evict_file handle info;
+    Hashtbl.replace files handle { info with owner = Compiler }
+  )
 
 let contents handle =
   let lines = (Hashtbl.find files handle).contents in
