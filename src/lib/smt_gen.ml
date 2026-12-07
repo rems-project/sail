@@ -216,6 +216,226 @@ let builtin_type_error fn cvals ret_ctyp_opt =
       raise (Reporting.err_todo l message)
   | None -> raise (Reporting.err_todo l (Printf.sprintf "%s : (%s)" fn args))
 
+(* Bridge to the verified generators extracted from
+   src/rocq/lib/Smt. Generators produce terms in the small language of
+   SmtExp.v, which we lower here into [smt_exp].
+
+   The Rocq term language allows zero-width bitvectors, which SMT-LIB
+   does not, so the lowering removes them. It also lowers the
+   non-SMT-LIB operations [Bvclz] and [Bvctz]. This lowering is not
+   verified. *)
+module Verified = struct
+  module V = Extraction.SmtExp
+  module VC = Extraction.SmtCtyp
+  module VG = Extraction.SmtGen
+
+  (* Jib types that the verified generators understand. [CT_sbits] is
+     widened to [CT_lbits], as [jib_smt.ml] represents both the same
+     way. *)
+  let ctyp : ctyp -> VC.ctyp option = function
+    | CT_lint -> Some VC.CT_lint
+    | CT_fint n -> Some (VC.CT_fint (Z.of_int n))
+    | CT_constant c -> Some (VC.CT_constant c)
+    | CT_lbits | CT_sbits _ -> Some VC.CT_lbits
+    | CT_fbits n -> Some (VC.CT_fbits (Z.of_int n))
+    | CT_bool -> Some VC.CT_bool
+    | _ -> None
+
+  (* Count leading and trailing zeros by binary search, for widths
+     that are a power of two. The result has width [ret_sz]. *)
+  let rec lzcnt ret_sz sz smt =
+    if sz = 1 then Ite (Fn ("=", [Extract (0, 0, sz, smt); bvzero 1]), bvint ret_sz Z.one, bvint ret_sz Z.zero)
+    else (
+      let hsz = sz / 2 in
+      Ite
+        ( Fn ("=", [Extract (sz - 1, hsz, sz, smt); bvzero hsz]),
+          Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); lzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))]),
+          lzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))
+        )
+    )
+
+  let rec tzcnt ret_sz sz smt =
+    if sz = 1 then Ite (Fn ("=", [smt; bvzero 1]), bvint ret_sz Z.one, bvint ret_sz Z.zero)
+    else (
+      let hsz = sz / 2 in
+      Ite
+        ( Fn ("=", [Extract (hsz - 1, 0, sz, smt); bvzero hsz]),
+          Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); tzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))]),
+          tzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))
+        )
+    )
+
+  let rec next_power_of_two m n = if m >= n then m else next_power_of_two (2 * m) n
+
+  (* The semantics of [Bvclz] and [Bvctz] in SmtExp.v: the count, as a
+     bitvector of the same width [n > 0] as the argument. *)
+  let clz n smt =
+    let p = next_power_of_two 1 n in
+    if p = n then lzcnt n n smt
+    else Fn ("bvsub", [lzcnt n p (Fn ("concat", [bvzero (p - n); smt])); bvint n (Z.of_int (p - n))])
+
+  let ctz n smt =
+    let p = next_power_of_two 1 n in
+    if p = n then tzcnt n n smt else tzcnt n p (Fn ("concat", [bvones (p - n); smt]))
+
+  let binop_name = function
+    | V.Bvadd -> "bvadd"
+    | V.Bvsub -> "bvsub"
+    | V.Bvmul -> "bvmul"
+    | V.Bvand -> "bvand"
+    | V.Bvor -> "bvor"
+    | V.Bvxor -> "bvxor"
+    | V.Bvshl -> "bvshl"
+    | V.Bvlshr -> "bvlshr"
+    | V.Bvashr -> "bvashr"
+    | V.Bvudiv -> "bvudiv"
+    | V.Bvurem -> "bvurem"
+    | V.Bvsdiv -> "bvsdiv"
+    | V.Bvsrem -> "bvsrem"
+
+  let cmpop_name = function V.Bvult -> "bvult" | V.Bvule -> "bvule" | V.Bvslt -> "bvslt" | V.Bvsle -> "bvsle"
+
+  (* Comparisons between zero-width bitvectors, which are all equal. *)
+  let cmpop_empty = function V.Bvult | V.Bvslt -> false | V.Bvule | V.Bvsle -> true
+
+  type sort = Bool | Bv of int | Sbv of int
+
+  let sort_of_v : V.sort -> sort = function
+    | V.SBool -> Bool
+    | V.SBitVec n -> Bv (Z.to_int n)
+    | V.SSbv n -> Sbv (Z.to_int n)
+
+  let ill_sorted () = Reporting.unreachable Parse_ast.Unknown __POS__ "Verified SMT generator produced ill-sorted term"
+
+  let width = function Bv n -> n | _ -> ill_sorted ()
+
+  (* [lower args exp] returns the sort of [exp] together with its
+     lowering. The lowering is [None] exactly when [exp] is a zero-width
+     bitvector. [args] gives the sort and lowering of each variable. *)
+  (* Raised when a term contains a variable-width bitvector whose maximum
+     length is not the [CT_lbits] width, which has no SMT representation. *)
+  exception Unsupported_sbv of int
+
+  (* Generators build intermediate variable-width bitvectors of any
+     maximum length, but only take them apart again, so we remove them:
+     the length and contents of [Sbv_mk len contents] are [len] and
+     [contents], and two such values are equal when their lengths and
+     contents are (as the generators keep contents canonical). *)
+  let rec simplify (exp : V.exp) : V.exp =
+    match exp with
+    | V.Bool_lit _ | V.Bitvec_lit _ | V.Var _ -> exp
+    | V.Not e -> V.Not (simplify e)
+    | V.And (e1, e2) -> V.And (simplify e1, simplify e2)
+    | V.Or (e1, e2) -> V.Or (simplify e1, simplify e2)
+    | V.Eq (e1, e2) -> (
+        match (simplify e1, simplify e2) with
+        | V.Sbv_mk (l1, c1), V.Sbv_mk (l2, c2) -> V.And (V.Eq (l1, l2), V.Eq (c1, c2))
+        | e1, e2 -> V.Eq (e1, e2)
+      )
+    | V.Ite (c, t, e) -> V.Ite (simplify c, simplify t, simplify e)
+    | V.Unop (op, e) -> V.Unop (op, simplify e)
+    | V.Binop (op, e1, e2) -> V.Binop (op, simplify e1, simplify e2)
+    | V.Cmp (op, e1, e2) -> V.Cmp (op, simplify e1, simplify e2)
+    | V.Concat (e1, e2) -> V.Concat (simplify e1, simplify e2)
+    | V.Extract (hi, lo, w, e) -> V.Extract (hi, lo, w, simplify e)
+    | V.ZeroExtend (w, k, e) -> V.ZeroExtend (w, k, simplify e)
+    | V.SignExtend (w, k, e) -> V.SignExtend (w, k, simplify e)
+    | V.Sbv_mk (len, contents) -> V.Sbv_mk (simplify len, simplify contents)
+    | V.Sbv_len e -> (
+        match simplify e with V.Sbv_mk (len, _) -> len | e -> V.Sbv_len e
+      )
+    | V.Sbv_contents e -> (
+        match simplify e with V.Sbv_mk (_, contents) -> contents | e -> V.Sbv_contents e
+      )
+
+  let rec lower ~lbits (args : (sort * smt_exp option) array) (exp : V.exp) : sort * smt_exp option =
+    let lw e = lower ~lbits args e in
+    let some e = match e with Some e -> e | None -> ill_sorted () in
+    let bool e = match lw e with Bool, Some e -> e | _ -> ill_sorted () in
+    match exp with
+    | V.Bool_lit b -> (Bool, Some (Bool_lit b))
+    | V.Bitvec_lit (n, b) ->
+        let n = Z.to_int n in
+        ( Bv n,
+          if n = 0 then None else Some (Bitvec_lit (Sail_lib.to_bits (Z.of_int n) b.Extraction.Definitions.bv_unsigned))
+        )
+    | V.Var x -> args.(Z.to_int x)
+    | V.Not e -> (Bool, Some (Fn ("not", [bool e])))
+    | V.And (e1, e2) -> (Bool, Some (Fn ("and", [bool e1; bool e2])))
+    | V.Or (e1, e2) -> (Bool, Some (Fn ("or", [bool e1; bool e2])))
+    | V.Eq (e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (_, None), (_, None) -> (Bool, Some (Bool_lit true))
+        | (_, Some e1), (_, Some e2) -> (Bool, Some (Fn ("=", [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Ite (c, t, e) -> (
+        let c = bool c in
+        match (lw t, lw e) with
+        | (s, None), (_, None) -> (s, None)
+        | (s, Some t), (_, Some e) -> (s, Some (Ite (c, t, e)))
+        | _ -> ill_sorted ()
+      )
+    | V.Unop (op, e) -> (
+        match lw e with
+        | s, None -> (s, None)
+        | s, Some e ->
+            let n = width s in
+            ( s,
+              Some
+                ( match op with
+                | V.Bvnot -> Fn ("bvnot", [e])
+                | V.Bvneg -> Fn ("bvneg", [e])
+                | V.Bvclz -> clz n e
+                | V.Bvctz -> ctz n e
+                )
+            )
+      )
+    | V.Binop (op, e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (s, None), (_, None) -> (s, None)
+        | (s, Some e1), (_, Some e2) -> (s, Some (Fn (binop_name op, [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Cmp (op, e1, e2) -> (
+        match (lw e1, lw e2) with
+        | (_, None), (_, None) -> (Bool, Some (Bool_lit (cmpop_empty op)))
+        | (_, Some e1), (_, Some e2) -> (Bool, Some (Fn (cmpop_name op, [e1; e2])))
+        | _ -> ill_sorted ()
+      )
+    | V.Concat (e1, e2) -> (
+        let s1, e1 = lw e1 in
+        let s2, e2 = lw e2 in
+        let s = Bv (width s1 + width s2) in
+        match (e1, e2) with None, e | e, None -> (s, e) | Some e1, Some e2 -> (s, Some (Fn ("concat", [e1; e2])))
+      )
+    | V.Extract (hi, lo, w, e) ->
+        let hi = Z.to_int hi and lo = Z.to_int lo and w = Z.to_int w in
+        (Bv (hi - lo + 1), Some (Extract (hi, lo, w, some (snd (lw e)))))
+    | V.ZeroExtend (w, k, e) | V.SignExtend (w, k, e) -> (
+        let w = Z.to_int w and k = Z.to_int k in
+        let signed = match exp with V.SignExtend _ -> true | _ -> false in
+        match snd (lw e) with
+        | _ when w = 0 -> (Bv 0, None)
+        (* Both extensions of a zero-width bitvector are zero *)
+        | None -> (Bv w, Some (bvzero w))
+        | Some e when k = 0 -> (Bv w, Some e)
+        | Some e -> (Bv w, Some (if signed then SignExtend (w, k, e) else ZeroExtend (w, k, e)))
+      )
+    | V.Sbv_mk (len, contents) ->
+        let s, contents = lw contents in
+        if width s <> lbits then raise (Unsupported_sbv (width s));
+        (Sbv (width s), Some (Fn ("Bits", [some (snd (lw len)); some contents])))
+    | V.Sbv_len e -> (
+        match lw e with
+        | Sbv n, Some e -> (Bv (Z.to_int (V.required_width (Z.of_int n))), Some (Fn ("len", [e])))
+        | _ -> ill_sorted ()
+      )
+    | V.Sbv_contents e -> (
+        match lw e with Sbv n, Some e -> (Bv n, Some (Fn ("contents", [e]))) | _ -> ill_sorted ()
+      )
+end
+
 type undefined_mode = Undefined_zeros | Undefined_bits | Undefined_disable
 
 module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
@@ -240,14 +460,6 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     | _ ->
         Reporting.unreachable Parse_ast.Unknown __POS__
           "Argument to generic_vector_length must be a generic vector type"
-
-  let to_fbits ctyp bv =
-    match ctyp with
-    | CT_fbits n -> (n, bv)
-    | CT_lbits -> (lbits_size, Fn ("contents", [bv]))
-    | _ ->
-        Reporting.unreachable Parse_ast.Unknown __POS__
-          (Printf.sprintf "Type %s must be a bitvector in to_fbits" (string_of_ctyp ctyp))
 
   let literal vl ctyp =
     let open Ast in
@@ -419,185 +631,95 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
             Reporting.unreachable l __POS__ "Found tuple value, which should have been removed before SMT generation"
       )
 
-  (* [bvzeint esz cval] (BitVector Zero Extend INTeger), takes a cval
-     which must be an integer type (either CT_fint, or CT_lint), and
-     produces a bitvector which is either zero extended or truncated to
-     exactly esz bits. *)
-  let bvzeint esz cval =
-    let sz = int_size (cval_ctyp cval) in
-    match cval with
-    | V_lit (V_int n, _) -> return (bvint esz n)
-    | _ ->
-        let* smt = smt_cval cval in
-        return
-          ( if esz = sz then smt
-            else if esz > sz then Fn ("concat", [bvzero (esz - sz); smt])
-            else Extract (esz - 1, 0, sz, smt)
-          )
+  let verified_config =
+    { Verified.VC.cfg_lint_width = Z.of_int lint_size; Verified.VC.cfg_lbits_width = Z.of_int lbits_size }
 
-  let builtin_arith ?(fold = true) fn big_int_fn padding v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | _, _, CT_constant c -> return (bvint (required_width c) c)
-    | CT_constant c1, CT_constant c2, _ when fold -> return (bvint (int_size ret_ctyp) (big_int_fn c1 c2))
-    | ctyp1, ctyp2, _ ->
-        (* To detect arithmetic overflow we can expand the input
-           bitvectors to some size determined by a padding function,
-           then check we don't lose precision when going back after
-           performing the operation. *)
-        let ret_sz = int_size ret_ctyp in
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let* padded_smt1 = signed_size ~into:(padding ret_sz) ~from:(int_size ctyp1) smt1 in
-        let* padded_smt2 = signed_size ~into:(padding ret_sz) ~from:(int_size ctyp2) smt2 in
-        signed_size ~into:ret_sz ~from:(padding ret_sz) (Fn (fn, [padded_smt1; padded_smt2]))
+  (* Run a verified generator from src/rocq/lib/Smt. Returns [None]
+     if the argument or return types are not supported, or if the
+     generator returns [Error], so the caller can fall back to another
+     implementation. Overflow checks from the generator are added with
+     [overflow_check]. *)
+  let verified_primop (gen : Extraction.SmtGen.generator) args ret_ctyp =
+    let open Verified in
+    match (Util.option_all (List.map (fun v -> ctyp (cval_ctyp v)) args), ctyp ret_ctyp) with
+    | Some ctyps, Some ret_vctyp -> (
+        let vars = List.mapi (fun i _ -> V.Var (Z.of_int i)) args in
+        match gen verified_config ctyps ret_vctyp vars with
+        | VG.Ok (exp, checks) ->
+            let exp = simplify exp in
+            let checks = List.map simplify checks in
+            let arg_sorts = List.map (fun vctyp -> sort_of_v (VC.ctyp_sort verified_config vctyp)) ctyps in
+            (* Check that the result can be lowered, using placeholders for the arguments *)
+            let dummy_args =
+              Array.of_list (List.map (fun sort -> (sort, match sort with Bv 0 -> None | _ -> Some Unit)) arg_sorts)
+            in
+            let lowerable =
+              try
+                List.iter (fun e -> ignore (lower ~lbits:lbits_size dummy_args e)) (exp :: checks);
+                true
+              with Unsupported_sbv _ -> false
+            in
+            if not lowerable then None
+            else
+              Some
+                (let* smt_args =
+                   mapM
+                     (fun (arg, vctyp) ->
+                       match sort_of_v (VC.ctyp_sort verified_config vctyp) with
+                       | Bv 0 -> return (Bv 0, None)
+                       | sort ->
+                           let* smt = smt_cval arg in
+                           return (sort, Some smt)
+                     )
+                     (List.combine args ctyps)
+                 in
+                 let smt_args = Array.of_list smt_args in
+                 let* _ =
+                   iterM
+                     (fun check ->
+                       match lower ~lbits:lbits_size smt_args check with
+                       | Bool, Some check -> overflow_check check
+                       | _ -> ill_sorted ()
+                     )
+                     checks
+                 in
+                 match lower ~lbits:lbits_size smt_args exp with
+                 | _, Some smt -> return smt
+                 | _, None -> return (Bitvec_lit (Sail_lib.zeros Z.zero))
+                )
+        | VG.Error _ -> None
+      )
+    | _ -> None
 
-  let builtin_ediv_int v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | _, _, CT_constant c -> return (bvint (required_width c) c)
-    | ctyp1, ctyp2, _ ->
-        let ret_sz = int_size ret_ctyp in
-        let* smt1 = bind (smt_cval v1) (signed_size ~into:ret_sz ~from:(int_size ctyp1)) in
-        let* smt2 = bind (smt_cval v2) (signed_size ~into:ret_sz ~from:(int_size ctyp2)) in
-        let negative_dividend = bvslt smt1 (bvzero ret_sz) in
-        let negative_divisor = bvslt smt2 (bvzero ret_sz) in
-        return
-          (Ite
-             ( smt_conj [negative_dividend; negative_divisor],
-               bvadd (bvsdiv (bvsub (bvneg smt1) (bvone ret_sz)) (bvneg smt2)) (bvone ret_sz),
-               Ite (negative_dividend, bvsub (bvsdiv (bvadd smt1 (bvone ret_sz)) smt2) (bvone ret_sz), bvsdiv smt1 smt2)
-             )
-          )
+  let verified gen fallback args ret_ctyp =
+    match verified_primop gen args ret_ctyp with Some m -> m | None -> fallback args ret_ctyp
 
-  let builtin_emod_int v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | _, _, CT_constant c -> return (bvint (required_width c) c)
-    | ctyp1, ctyp2, _ ->
-        let ret_sz = int_size ret_ctyp in
-        let* smt1 = bind (smt_cval v1) (signed_size ~into:ret_sz ~from:(int_size ctyp1)) in
-        let* smt2 = bind (smt_cval v2) (signed_size ~into:ret_sz ~from:(int_size ctyp2)) in
-        let negative_dividend = bvslt smt1 (bvzero ret_sz) in
-        let negative_divisor = bvslt smt2 (bvzero ret_sz) in
-        return
-          (Ite
-             ( smt_conj [negative_dividend; negative_divisor],
-               bvadd (bvsrem (bvsub (bvneg smt1) (bvone ret_sz)) (bvneg smt2)) (bvone ret_sz),
-               Ite (negative_dividend, bvsub (bvsrem (bvadd smt1 (bvone ret_sz)) smt2) (bvone ret_sz), bvsrem smt1 smt2)
-             )
-          )
+  let verified_builtin gen fallback = Some (verified gen fallback)
 
-  let builtin_add_int = builtin_arith "bvadd" Z.add (fun x -> x + 1)
-  let builtin_sub_int = builtin_arith "bvsub" Z.sub (fun x -> x + 1)
-  let builtin_mult_int = builtin_arith "bvmul" Z.mul (fun x -> x * 2)
+  (* Every bitvector and integer lowering is handled by a verified
+     generator, so failing to use one is a type error. *)
+  let verified_only name gen = verified_builtin gen (fun args ret_ctyp -> builtin_type_error name args (Some ret_ctyp))
 
-  let builtin_neg_int v ret_ctyp =
-    match (cval_ctyp v, ret_ctyp) with
-    | _, CT_constant c -> return (bvint (required_width c) c)
-    | CT_constant c, _ -> return (bvint (int_size ret_ctyp) (Z.neg c))
-    | ctyp, _ ->
-        let ret_sz = int_size ret_ctyp in
-        let* smt = bind (smt_cval v) (signed_size ~into:ret_sz ~from:(int_size ctyp)) in
-        (* Negating the most negative integer overflows *)
-        let most_negative = Sail_lib.to_bits (Z.of_int ret_sz) (Z.shift_left (Z.of_int 1) (ret_sz - 1)) in
-        let* _ = overflow_check (Fn ("=", [smt; Bitvec_lit most_negative])) in
-        return (Fn ("bvneg", [smt]))
+  let verified_arity () = Reporting.unreachable Parse_ast.Unknown __POS__ "Verified primitive with incorrect arity"
 
-  let builtin_abs_int v ret_ctyp =
-    match (cval_ctyp v, ret_ctyp) with
-    | _, CT_constant c -> return (bvint (required_width c) c)
-    | CT_constant c, _ -> return (bvint (int_size ret_ctyp) (Z.abs c))
-    | ctyp, _ ->
-        let sz = int_size ctyp in
-        let* smt = smt_cval v in
-        let* resized_pos = signed_size ~into:(int_size ret_ctyp) ~from:sz smt in
-        let* resized_neg = signed_size ~into:(int_size ret_ctyp) ~from:sz (bvneg smt) in
-        return (Ite (Fn ("=", [Extract (sz - 1, sz - 1, sz, smt); bvone 1]), resized_neg, resized_pos))
+  let verified1 gen fallback v ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v] -> fallback v ret_ctyp | _ -> verified_arity ())
+      [v] ret_ctyp
 
-  let builtin_choose_int compare op v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2) with
-    | CT_constant n, CT_constant m -> return (bvint (int_size ret_ctyp) (op n m))
-    | ctyp1, ctyp2 ->
-        let ret_sz = int_size ret_ctyp in
-        let* smt1 = bind (smt_cval v1) (signed_size ~into:ret_sz ~from:(int_size ctyp1)) in
-        let* smt2 = bind (smt_cval v2) (signed_size ~into:ret_sz ~from:(int_size ctyp2)) in
-        return (Ite (Fn (compare, [smt1; smt2]), smt1, smt2))
+  let verified2 gen fallback v1 v2 ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v1; v2] -> fallback v1 v2 ret_ctyp | _ -> verified_arity ())
+      [v1; v2] ret_ctyp
 
-  let builtin_max_int = builtin_choose_int "bvsgt" max
-  let builtin_min_int = builtin_choose_int "bvslt" min
+  let verified3 gen fallback v1 v2 v3 ret_ctyp =
+    verified gen
+      (fun args ret_ctyp -> match args with [v1; v2; v3] -> fallback v1 v2 v3 ret_ctyp | _ -> verified_arity ())
+      [v1; v2; v3] ret_ctyp
 
-  let builtin_tdiv_int = builtin_arith ~fold:false "bvsdiv" Sail_lib.tdiv_int (fun x -> x)
-  let builtin_tmod_int = builtin_arith ~fold:false "bvsrem" Sail_lib.tmod_int (fun x -> x)
-
-  let int_comparison fn big_int_fn v1 v2 =
-    let* sv1 = smt_cval v1 in
-    let* sv2 = smt_cval v2 in
-    match (cval_ctyp v1, cval_ctyp v2) with
-    | CT_constant c1, CT_constant c2 -> return (Bool_lit (big_int_fn c1 c2))
-    | CT_lint, CT_lint -> return (Fn (fn, [sv1; sv2]))
-    | CT_fint sz1, CT_fint sz2 ->
-        return
-          ( if sz1 == sz2 then Fn (fn, [sv1; sv2])
-            else if sz1 > sz2 then Fn (fn, [sv1; SignExtend (sz1, sz1 - sz2, sv2)])
-            else Fn (fn, [SignExtend (sz2, sz2 - sz1, sv1); sv2])
-          )
-    | CT_constant c, CT_fint sz ->
-        let constant_sz = required_width c in
-        if constant_sz <= sz then return (Fn (fn, [bvint sz c; sv2]))
-        else
-          let* sv2 = signed_size ~checked:false ~into:constant_sz ~from:sz sv2 in
-          return (Fn (fn, [bvint constant_sz c; sv2]))
-    | CT_fint sz, CT_constant c ->
-        let constant_sz = required_width c in
-        if constant_sz <= sz then return (Fn (fn, [sv1; bvint sz c]))
-        else
-          let* sv1 = signed_size ~checked:false ~into:constant_sz ~from:sz sv1 in
-          return (Fn (fn, [sv1; bvint constant_sz c]))
-    | CT_constant c, CT_lint ->
-        let constant_sz = required_width c in
-        if constant_sz <= lint_size then return (Fn (fn, [bvint lint_size c; sv2]))
-        else
-          let* sv2 = signed_size ~checked:false ~into:constant_sz ~from:lint_size sv2 in
-          return (Fn (fn, [bvint constant_sz c; sv2]))
-    | CT_lint, CT_constant c ->
-        let constant_sz = required_width c in
-        if constant_sz <= lint_size then return (Fn (fn, [sv1; bvint lint_size c]))
-        else
-          let* sv1 = signed_size ~checked:false ~into:constant_sz ~from:lint_size sv1 in
-          return (Fn (fn, [sv1; bvint constant_sz c]))
-    | CT_fint sz, CT_lint when sz < lint_size -> return (Fn (fn, [SignExtend (lint_size, lint_size - sz, sv1); sv2]))
-    | CT_lint, CT_fint sz when sz < lint_size -> return (Fn (fn, [sv1; SignExtend (lint_size, lint_size - sz, sv2)]))
-    | _, _ -> builtin_type_error fn [v1; v2] None
-
-  let builtin_eq_int = int_comparison "=" Z.equal
-
-  let builtin_lt = int_comparison "bvslt" Z.lt
-  let builtin_lteq = int_comparison "bvsle" Z.leq
-  let builtin_gt = int_comparison "bvsgt" Z.gt
-  let builtin_gteq = int_comparison "bvsge" Z.geq
-
-  let builtin_signed v ret_ctyp =
-    let* sv = smt_cval v in
-    match (cval_ctyp v, ret_ctyp) with
-    | CT_fbits n, CT_fint m when m >= n -> return (SignExtend (m, m - n, sv))
-    | CT_fbits n, CT_lint -> return (SignExtend (lint_size, lint_size - n, sv))
-    | CT_lbits, CT_lint ->
-        let contents = Fn ("contents", [sv]) in
-        let top_bit_shift = ZeroExtend (lbits_size, lbits_index, bvsub (Fn ("len", [sv])) (bvone lbits_index)) in
-        let top_bit = Extract (0, 0, lbits_size, bvlshr contents top_bit_shift) in
-        let is_signed = Fn ("=", [top_bit; bvone 1]) in
-        let* zero_extended = unsigned_size ~into:lint_size ~from:lbits_size contents in
-        let ones_mask = bvshl (bvones lint_size) (ZeroExtend (lint_size, lbits_index, Fn ("len", [sv]))) in
-        let ones_extended = bvor ones_mask zero_extended in
-        return (Ite (is_signed, ones_extended, zero_extended))
-    | _, _ -> builtin_type_error "signed" [v] (Some ret_ctyp)
-
-  let builtin_unsigned v ret_ctyp =
-    let* sv = smt_cval v in
-    match (cval_ctyp v, ret_ctyp) with
-    | CT_fbits n, CT_fint m when m > n -> return (Fn ("concat", [bvzero (m - n); sv]))
-    | CT_fbits n, CT_lint -> return (Fn ("concat", [bvzero (lint_size - n); sv]))
-    | CT_lbits, CT_lint -> signed_size ~into:lint_size ~from:lbits_size (Fn ("contents", [sv]))
-    | CT_lbits, CT_fint m -> signed_size ~into:m ~from:lbits_size (Fn ("contents", [sv]))
-    | _, _ -> builtin_type_error "unsigned" [v] (Some ret_ctyp)
+  (* Comparisons are always generated at return type [CT_bool]. *)
+  let verified_comparison gen name v1 v2 =
+    verified2 gen (fun v1 v2 _ -> builtin_type_error name [v1; v2] None) v1 v2 CT_bool
 
   let bvmask len =
     let all_ones = bvones lbits_size in
@@ -608,500 +730,37 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     let mask = bvnot (bvmask (Fn ("len", [bv]))) in
     Fn ("=", [bvand mask (Fn ("contents", [bv])); bvzero lbits_size])
 
-  let builtin_shift shiftop vbits vshift ret_ctyp =
-    match cval_ctyp vbits with
-    | CT_fbits n ->
-        let* bv = smt_cval vbits in
-        let* shift = bvzeint n vshift in
-        return (Fn (shiftop, [bv; shift]))
-    | CT_lbits ->
-        let* bv = smt_cval vbits in
-        let* shift = bvzeint lbits_size vshift in
-        let shifted =
-          if shiftop = "bvashr" then (
-            let mask = bvmask (Fn ("len", [bv])) in
-            bvand mask (Fn (shiftop, [bvor (bvnot mask) (Fn ("contents", [bv])); shift]))
-          )
-          else Fn (shiftop, [Fn ("contents", [bv]); shift])
-        in
-        return (Fn ("Bits", [Fn ("len", [bv]); shifted]))
-    | _ -> builtin_type_error shiftop [vbits; vshift] (Some ret_ctyp)
-
-  let builtin_shift_by_bits shiftop vbits vshift ret_ctyp =
-    match cval_ctyp vbits with
-    | CT_fbits n ->
-        let* bv = smt_cval vbits in
-        let* shift = bind (smt_cval vshift) (smt_conversion ~into:(CT_fbits n) ~from:(cval_ctyp vshift)) in
-        return (Fn (shiftop, [bv; shift]))
-    | CT_lbits ->
-        let* bv = smt_cval vbits in
-        let* shift = bind (smt_cval vshift) (smt_conversion ~into:(CT_fbits lbits_size) ~from:(cval_ctyp vshift)) in
-        let shifted = Fn (shiftop, [Fn ("contents", [bv]); shift]) in
-        return (Fn ("Bits", [Fn ("len", [bv]); shifted]))
-    | _ -> builtin_type_error shiftop [vbits; vshift] (Some ret_ctyp)
-
-  let builtin_slice v1 v2 v3 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, cval_ctyp v3, ret_ctyp) with
-    | CT_lbits, CT_constant start, CT_constant len, CT_fbits _ ->
-        let top = Z.pred (Z.add start len) in
-        let* v1 = smt_cval v1 in
-        return (Extract (Z.to_int top, Z.to_int start, lbits_size, Fn ("contents", [v1])))
-    | CT_fbits sz, CT_constant start, CT_constant len, CT_fbits _ ->
-        let top = Z.pred (Z.add start len) in
-        let* v1 = smt_cval v1 in
-        return (Extract (Z.to_int top, Z.to_int start, sz, v1))
-    | CT_fbits sz, CT_fint _, CT_constant len, CT_fbits _ ->
-        let* shifted = builtin_shift "bvlshr" v1 v2 (cval_ctyp v1) in
-        return (Extract (Z.to_int (Z.pred len), 0, sz, shifted))
-    | ctyp1, ctyp2, _, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let sz, smt1 = to_fbits ctyp1 smt1 in
-        let* smt1 = unsigned_size ~into:lbits_size ~from:sz smt1 in
-        let* smt2 = bind (smt_cval v2) (signed_size ~into:lbits_size ~from:(int_size ctyp2)) in
-        let* smt3 = bvzeint lbits_index v3 in
-        return (Fn ("Bits", [smt3; Fn ("bvand", [Fn ("bvlshr", [smt1; smt2]); bvmask smt3])]))
-    | _ -> builtin_type_error "slice" [v1; v2; v3] (Some ret_ctyp)
-
-  let builtin_slice_inc v1 v2 v3 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, cval_ctyp v3, ret_ctyp) with
-    | CT_fbits width, CT_constant start, CT_constant len, CT_fbits _ ->
-        let bot = width - Z.to_int (Z.add start len) in
-        let* v1 = smt_cval v1 in
-        return (Extract (width - 1 - Z.to_int start, bot, width, v1))
-    | _ -> builtin_type_error "slice_inc" [v1; v2; v3] (Some ret_ctyp)
-
-  let builtin_zeros v ret_ctyp =
-    let ctyp = cval_ctyp v in
-    let sz = int_size ctyp in
-    match (ctyp, ret_ctyp) with
-    | _, CT_fbits n -> return (bvzero n)
-    | CT_constant c, CT_lbits -> return (Fn ("Bits", [bvint lbits_index c; bvzero lbits_size]))
-    | _, CT_lbits ->
-        if sz >= lbits_index then
-          let* v = smt_cval v in
-          return (Fn ("Bits", [extract ~from:sz (lbits_index - 1) 0 v; bvzero lbits_size]))
-        else
-          let* v = smt_cval v in
-          return (Fn ("Bits", [ZeroExtend (lbits_index, lbits_index - int_size ctyp, v); bvzero lbits_size]))
-    | _ -> builtin_type_error "zeros" [v] (Some ret_ctyp)
-
-  let builtin_ones cval = function
-    | CT_fbits n -> return (bvones n)
-    | CT_lbits ->
-        let* v = smt_cval cval in
-        let len = extract ~from:(int_size (cval_ctyp cval)) (lbits_index - 1) 0 v in
-        return (Fn ("Bits", [len; Fn ("bvand", [bvmask len; bvones lbits_size])]))
-    | ret_ctyp -> builtin_type_error "ones" [cval] (Some ret_ctyp)
-
-  let builtin_zero_extend vbits vlen ret_ctyp =
-    match (cval_ctyp vbits, cval_ctyp vlen, ret_ctyp) with
-    | CT_fbits n, _, CT_fbits m when n = m -> smt_cval vbits
-    | CT_fbits n, _, CT_fbits m ->
-        let* bv = smt_cval vbits in
-        return (Fn ("concat", [bvzero (m - n); bv]))
-    | CT_lbits, _, CT_fbits m ->
-        let* bv = smt_cval vbits in
-        return (Extract (m - 1, 0, lbits_size, Fn ("contents", [bv])))
-    | CT_fbits n, _, CT_lbits ->
-        let* bits =
-          if lbits_size = n then smt_cval vbits
-          else if lbits_size > n then
-            let* unextended = smt_cval vbits in
-            return (Fn ("concat", [bvzero (lbits_size - n); unextended]))
-          else assert false
-        in
-        let* len = bvzeint lbits_index vlen in
-        return (Fn ("Bits", [len; bits]))
-    | CT_lbits, CT_lint, CT_lbits ->
-        let* len = smt_cval vlen in
-        let* bv = smt_cval vbits in
-        return (Fn ("Bits", [extract ~from:lint_size (lbits_index - 1) 0 len; Fn ("contents", [bv])]))
-    | _ -> builtin_type_error "zero_extend" [vbits; vlen] (Some ret_ctyp)
-
-  let builtin_sign_extend vbits vlen ret_ctyp =
-    let* bv = smt_cval vbits in
-    match (cval_ctyp vbits, cval_ctyp vlen, ret_ctyp) with
-    | CT_fbits n, _, CT_fbits m when n = m -> smt_cval vbits
-    | CT_fbits n, _, CT_fbits m ->
-        let top_bit_one = Fn ("=", [Extract (n - 1, n - 1, n, bv); bvone 1]) in
-        return (Ite (top_bit_one, Fn ("concat", [bvones (m - n); bv]), Fn ("concat", [bvzero (m - n); bv])))
-    | CT_lbits, i_ctyp, CT_lbits ->
-        let* len = smt_cval vlen in
-        let contents = Fn ("contents", [bv]) in
-        let top_bit_shift = ZeroExtend (lbits_size, lbits_index, bvsub (Fn ("len", [bv])) (bvone lbits_index)) in
-        let top_bit = Extract (0, 0, lbits_size, bvlshr contents top_bit_shift) in
-        let is_signed = Fn ("=", [top_bit; bvone 1]) in
-        let* new_len = signed_size ~into:lbits_index ~from:(int_size i_ctyp) len in
-        let zero_extended = Fn ("Bits", [new_len; contents]) in
-        let ones_mask = bvshl (bvones lbits_size) (ZeroExtend (lbits_size, lbits_index, Fn ("len", [bv]))) in
-        let unused_mask = bvnot (bvshl (bvones lbits_size) (ZeroExtend (lbits_size, lbits_index, new_len))) in
-        let ones_extended = Fn ("Bits", [new_len; bvand unused_mask (bvor ones_mask contents)]) in
-        return (Ite (is_signed, ones_extended, zero_extended))
-    | _ -> builtin_type_error "sign_extend" [vbits; vlen] (Some ret_ctyp)
-
-  let builtin_replicate_bits vbits vtimes ret_ctyp =
-    match (cval_ctyp vbits, cval_ctyp vtimes, ret_ctyp) with
-    | CT_fbits n, _, CT_fbits m ->
-        let* bits = smt_cval vbits in
-        let times = m / n in
-        return (Fn ("concat", List.init times (fun _ -> bits)))
-    | CT_fbits n, vtimes_ctyp, CT_lbits ->
-        let max_times = (lbits_size / n) + 1 in
-        let* times = bind (smt_cval vtimes) (signed_size ~into:lbits_index ~from:(int_size vtimes_ctyp)) in
-        let len = bvmul (bvpint lbits_index (Z.of_int n)) times in
-        let* bits = smt_cval vbits in
-        let contents = Extract (lbits_size - 1, 0, n * max_times, Fn ("concat", List.init max_times (fun _ -> bits))) in
-        return (Fn ("Bits", [len; Fn ("bvand", [bvmask len; contents])]))
-    | CT_lbits, vtimes_ctyp, CT_lbits ->
-        let* bits = smt_cval vbits in
-        let* times = bind (smt_cval vtimes) (signed_size ~into:lbits_index ~from:(int_size vtimes_ctyp)) in
-        let new_len = bvmul (Fn ("len", [bits])) times in
-        (* This is extremely inefficient, but we don't have a good alternative if we find ourselves in this case. *)
-        let shifted =
-          List.init (lbits_size - 1) (fun n ->
-              let amount =
-                bvmul (bvpint lbits_size (Z.of_int (n + 1))) (ZeroExtend (lbits_size, lbits_index, Fn ("len", [bits])))
-              in
-              bvshl (Fn ("contents", [bits])) amount
-          )
-        in
-        let contents = List.fold_left bvor (Fn ("contents", [bits])) shifted in
-        return (Fn ("Bits", [new_len; Fn ("bvand", [bvmask new_len; contents])]))
-    | _ -> builtin_type_error "replicate_bits" [vbits; vtimes] (Some ret_ctyp)
-
-  let builtin_not_bits v ret_ctyp =
-    match (cval_ctyp v, ret_ctyp) with
-    | CT_lbits, CT_fbits n ->
-        let* bv = smt_cval v in
-        return (bvnot (Extract (n - 1, 0, lbits_size, Fn ("contents", [bv]))))
-    | CT_lbits, CT_lbits ->
-        let* bv = smt_cval v in
-        let len = Fn ("len", [bv]) in
-        return (Fn ("Bits", [len; Fn ("bvand", [bvmask len; bvnot (Fn ("contents", [bv]))])]))
-    | CT_fbits n, CT_fbits m when n = m ->
-        let* bv = smt_cval v in
-        return (bvnot bv)
-    | _, _ -> builtin_type_error "not_bits" [v] (Some ret_ctyp)
-
-  let builtin_length v ret_ctyp =
-    match (cval_ctyp v, ret_ctyp) with
-    | _, CT_constant len -> return (bvpint (int_size ret_ctyp) len)
-    | CT_fbits n, _ -> return (bvpint (int_size ret_ctyp) (Z.of_int n))
-    | CT_lbits, _ ->
-        let* bv = smt_cval v in
-        unsigned_size ~into:(int_size ret_ctyp) ~from:lbits_index (Fn ("len", [bv]))
-    | CT_fvector (len, _), _ -> return (bvpint (int_size ret_ctyp) (Z.of_int len))
-    | CT_vector _, _ ->
+  (* Bitvector lengths are verified; this is the fallback for generic vectors. *)
+  let builtin_vector_length v ret_ctyp =
+    match cval_ctyp v with
+    | CT_fvector (len, _) -> return (bvpint (int_size ret_ctyp) (Z.of_int len))
+    | CT_vector _ ->
         let* v = smt_cval v in
         return (Fn ("vlen", [v]))
     | _ -> builtin_type_error "length" [v] (Some ret_ctyp)
 
-  let builtin_arith_bits op v1 v2 ret_ctyp =
-    let* smt1 = smt_cval v1 in
-    let* smt2 = smt_cval v2 in
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | CT_fbits n, CT_fbits m, CT_fbits o ->
-        (* The Sail type system should guarantee this *)
-        assert (n = m && m = o);
-        return (Fn (op, [smt1; smt2]))
-    | CT_lbits, CT_lbits, CT_lbits ->
-        return (Fn ("Bits", [Fn ("len", [smt1]); Fn (op, [Fn ("contents", [smt1]); Fn ("contents", [smt2])])]))
-    | v1_ctyp, v2_ctyp, CT_lbits ->
-        let* smt1 = signed_size ~into:lbits_size ~from:(bv_size v1_ctyp) smt1 in
-        let* smt2 = signed_size ~into:lbits_size ~from:(bv_size v2_ctyp) smt2 in
-        let* len = builtin_length v1 (CT_fint lbits_index) in
-        return (Fn ("Bits", [len; Fn (op, [smt1; smt2])]))
-    | _ -> builtin_type_error ("arith_bits " ^ op) [v1; v2] (Some ret_ctyp)
+  let builtin_eq_bits = verified_comparison Extraction.SmtBits.gen_eq_bits "eq_bits"
+  let builtin_neq_bits = verified_comparison Extraction.SmtBits.gen_neq_bits "neq_bits"
 
-  let builtin_arith_bits_int op v1 v2 ret_ctyp =
-    let* smt1 = smt_cval v1 in
-    let* smt2 = smt_cval v2 in
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | CT_fbits n, CT_constant c, CT_fbits o ->
-        assert (n = o);
-        return (Fn (op, [smt1; bvint o c]))
-    | CT_fbits n, CT_fint m, CT_fbits o ->
-        assert (n = o);
-        let* smt2 = signed_size ~into:o ~from:m smt2 in
-        return (Fn (op, [smt1; smt2]))
-    | CT_fbits n, CT_lint, CT_fbits o ->
-        assert (n = o);
-        let* smt2 = signed_size ~into:o ~from:lint_size smt2 in
-        return (Fn (op, [smt1; smt2]))
-    | CT_lbits, v2_ctyp, CT_lbits ->
-        let* smt2 = signed_size ~into:lbits_size ~from:(int_size v2_ctyp) smt2 in
-        return (Fn ("Bits", [Fn ("len", [smt1]); Fn (op, [Fn ("contents", [smt1]); smt2])]))
-    | _ -> builtin_type_error ("arith_bits_int " ^ op) [v1; v2] (Some ret_ctyp)
-
-  let builtin_eq_bits v1 v2 =
-    match (cval_ctyp v1, cval_ctyp v2) with
-    | CT_fbits n, CT_fbits m ->
-        let o = max n m in
-        let* smt1 = bind (smt_cval v1) (unsigned_size ~into:o ~from:n) in
-        let* smt2 = bind (smt_cval v2) (unsigned_size ~into:o ~from:n) in
-        return (Fn ("=", [smt1; smt2]))
-    | CT_lbits, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let len1 = Fn ("len", [smt1]) in
-        let contents1 = Fn ("contents", [smt1]) in
-        let len2 = Fn ("len", [smt2]) in
-        let contents2 = Fn ("contents", [smt2]) in
-        return
-          (Fn
-             ( "and",
-               [
-                 Fn ("=", [len1; len2]);
-                 Fn ("=", [Fn ("bvand", [bvmask len1; contents1]); Fn ("bvand", [bvmask len2; contents2])]);
-               ]
-             )
-          )
-    | CT_lbits, CT_fbits n ->
-        let* smt1 = bind (smt_cval v1) (fun bv -> unsigned_size ~into:n ~from:lbits_size (Fn ("contents", [bv]))) in
-        let* smt2 = smt_cval v2 in
-        return (Fn ("=", [smt1; smt2]))
-    | CT_fbits n, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = bind (smt_cval v2) (fun bv -> unsigned_size ~into:n ~from:lbits_size (Fn ("contents", [bv]))) in
-        return (Fn ("=", [smt1; smt2]))
-    | _ -> builtin_type_error "eq_bits" [v1; v2] None
-
-  let builtin_neq_bits v1 v2 =
-    let* t = builtin_eq_bits v1 v2 in
-    return (Fn ("not", [t]))
-
-  let builtin_append v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | CT_fbits n, CT_fbits m, CT_fbits o ->
-        assert (n + m = o);
-        if n = 0 then smt_cval v2
-        else if m = 0 then smt_cval v1
-        else
-          let* smt1 = smt_cval v1 in
-          let* smt2 = smt_cval v2 in
-          return (Fn ("concat", [smt1; smt2]))
-    | CT_fbits n, CT_lbits, CT_lbits when n = 0 -> smt_cval v2
-    | CT_fbits n, CT_lbits, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let x = if lbits_size = n then smt1 else Fn ("concat", [bvzero (lbits_size - n); smt1]) in
-        let shift = Fn ("concat", [bvzero (lbits_size - lbits_index); Fn ("len", [smt2])]) in
-        return
-          (Fn
-             ( "Bits",
-               [
-                 bvadd (bvint lbits_index (Z.of_int n)) (Fn ("len", [smt2]));
-                 bvor (bvshl x shift) (Fn ("contents", [smt2]));
-               ]
-             )
-          )
-    | CT_lbits, CT_fbits n, CT_fbits m ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        return (Extract (m - 1, 0, n + lbits_size, Fn ("concat", [Fn ("contents", [smt1]); smt2])))
-    | CT_fbits n, CT_lbits, CT_fbits m ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        return (Extract (m - 1, 0, n + lbits_size, Fn ("concat", [smt1; Fn ("contents", [smt2])])))
-    | CT_lbits, CT_fbits n, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        return
-          (Fn
-             ( "Bits",
-               [
-                 bvadd (bvint lbits_index (Z.of_int n)) (Fn ("len", [smt1]));
-                 Extract (lbits_size - 1, 0, n + lbits_size, Fn ("concat", [Fn ("contents", [smt1]); smt2]));
-               ]
-             )
-          )
-    | CT_fbits n, CT_fbits m, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let* appended = unsigned_size ~into:lbits_size ~from:(n + m) (Fn ("concat", [smt1; smt2])) in
-        return (Fn ("Bits", [bvint lbits_index (Z.of_int (n + m)); appended]))
-    | CT_lbits, CT_lbits, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let x = Fn ("contents", [smt1]) in
-        let shift = Fn ("concat", [bvzero (lbits_size - lbits_index); Fn ("len", [smt2])]) in
-        return
-          (Fn ("Bits", [bvadd (Fn ("len", [smt1])) (Fn ("len", [smt2])); bvor (bvshl x shift) (Fn ("contents", [smt2]))])
-          )
-    | CT_lbits, CT_lbits, CT_fbits n ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        let x = Fn ("contents", [smt1]) in
-        let shift = Fn ("concat", [bvzero (lbits_size - lbits_index); Fn ("len", [smt2])]) in
-        unsigned_size ~into:n ~from:lbits_size (bvor (bvshl x shift) (Fn ("contents", [smt2])))
-    | _ -> builtin_type_error "append" [v1; v2] (Some ret_ctyp)
-
-  let builtin_sail_truncate v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | v1_ctyp, CT_constant c, CT_fbits m ->
-        let* smt1 = smt_cval v1 in
-        let sz, bv = to_fbits v1_ctyp smt1 in
-        assert (Z.to_int c = m && m <= sz);
-        return (Extract (Z.to_int c - 1, 0, sz, bv))
-    | v1_ctyp, _, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let sz, bv = to_fbits v1_ctyp smt1 in
-        let* smt1 = unsigned_size ~into:lbits_size ~from:sz bv in
-        let* smt2 = bvzeint lbits_index v2 in
-        return (Fn ("Bits", [smt2; Fn ("bvand", [bvmask smt2; smt1])]))
-    | _ -> builtin_type_error "sail_truncate" [v1; v2] (Some ret_ctyp)
-
-  let builtin_sail_truncateLSB v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | v1_ctyp, CT_constant c, CT_fbits m ->
-        let* smt1 = smt_cval v1 in
-        let sz, bv = to_fbits v1_ctyp smt1 in
-        assert (Z.to_int c = m && m <= sz);
-        return (Extract (sz - 1, sz - Z.to_int c, sz, bv))
-    | CT_fbits sz, _, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* len = bvzeint lbits_index v2 in
-        let shift = bvsub (bvpint lbits_index (Z.of_int sz)) len in
-        let shifted = bvlshr smt1 (ZeroExtend (sz, lbits_index, shift)) in
-        let* shifted = unsigned_size ~checked:false ~into:lbits_size ~from:sz shifted in
-        return (Fn ("Bits", [len; shifted]))
-    | CT_lbits, _, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* len = bvzeint lbits_index v2 in
-        let shift = bvsub (Fn ("len", [smt1])) len in
-        let shifted = bvlshr (Fn ("contents", [smt1])) (ZeroExtend (lbits_size, lbits_index, shift)) in
-        return (Fn ("Bits", [len; shifted]))
-    | _ -> builtin_type_error "sail_truncateLSB" [v1; v2] (Some ret_ctyp)
-
-  let builtin_bitwise fn v1 v2 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, ret_ctyp) with
-    | CT_fbits n, CT_fbits m, CT_fbits o ->
-        assert (n = m && m = o);
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        return (Fn (fn, [smt1; smt2]))
-    | CT_lbits, CT_lbits, CT_lbits ->
-        let* smt1 = smt_cval v1 in
-        let* smt2 = smt_cval v2 in
-        return (Fn ("Bits", [Fn ("len", [smt1]); Fn (fn, [Fn ("contents", [smt1]); Fn ("contents", [smt2])])]))
-    | _ -> builtin_type_error fn [v1; v2] (Some ret_ctyp)
-
-  let fbits_mask mask_sz len = bvnot (bvshl (bvones mask_sz) len)
-
-  let builtin_vector_access vec i ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_fbits 1 ->
-        let* bv = smt_cval vec in
-        return (Extract (Z.to_int i, Z.to_int i, n, bv))
-    | CT_lbits, CT_constant i, CT_fbits 1 ->
-        let* bv = smt_cval vec in
-        return (Extract (Z.to_int i, Z.to_int i, lbits_size, Fn ("contents", [bv])))
-    | ((CT_lbits | CT_fbits _) as bv_ctyp), i_ctyp, CT_fbits 1 ->
-        let* bv = smt_cval vec in
-        let sz, bv = to_fbits bv_ctyp bv in
-        let* i = smt_cval i in
-        (* checked:false should be fine here, as the Sail type system has already checked the bounds *)
-        let* shift = signed_size ~checked:false ~into:sz ~from:(int_size i_ctyp) i in
-        return (Extract (0, 0, sz, Fn ("bvlshr", [bv; shift])))
-    | CT_fvector (len, _), i_ctyp, _ ->
+  (* Bitvector accesses are verified; this is the fallback for generic vectors. *)
+  let builtin_generic_vector_access vec i ret_ctyp =
+    match (cval_ctyp vec, cval_ctyp i) with
+    | CT_fvector (len, _), i_ctyp ->
         let* vec = smt_cval vec in
         let* i =
           bind (smt_cval i)
             (unsigned_size ~checked:false ~into:(required_width (Z.of_int (len - 1)) - 1) ~from:(int_size i_ctyp))
         in
         return (Fn ("select", [vec; i]))
-    | CT_vector _, i_ctyp, _ ->
+    | CT_vector _, i_ctyp ->
         let* vec = smt_cval vec in
         let* i = bind (smt_cval i) (unsigned_size ~checked:false ~into:32 ~from:(int_size i_ctyp)) in
         return (Fn ("vaccess", [vec; i]))
-        (*
-    | CT_vector _, CT_constant i, _ -> Fn ("select", [smt_cval ctx vec; bvint !vector_index i])
-    | CT_vector _, index_ctyp, _ ->
-      Fn ("select", [smt_cval ctx vec; force_size ctx !vector_index (int_size ctx index_ctyp) (smt_cval ctx i)])
-      *)
     | _ -> builtin_type_error "vector_access" [vec; i] (Some ret_ctyp)
 
-  let builtin_vector_access_inc vec i ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_fbits 1 ->
-        let* bv = smt_cval vec in
-        let top = n - 1 in
-        return (Extract (top - Z.to_int i, top - Z.to_int i, n, bv))
-    | _ -> builtin_type_error "vector_access_inc" [vec; i] (Some ret_ctyp)
-
-  let builtin_vector_subrange vec i j ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, cval_ctyp j, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits m ->
-        if m <= n then
-          let* vec = smt_cval vec in
-          return (Extract (Z.to_int i, Z.to_int j, n, vec))
-        else
-          (* We need this nonsensical case due to flow typing *)
-          return (bvzero m)
-    | CT_lbits, CT_constant i, CT_constant j, CT_fbits _ ->
-        let* vec = smt_cval vec in
-        return (Extract (Z.to_int i, Z.to_int j, lbits_size, Fn ("contents", [vec])))
-        (*
-    | CT_fbits n, i_ctyp, CT_constant j, CT_lbits when Z.equal j Z.zero ->
-      let i' = signed_size ~checked:false ctx ctx.lbits_index (int_size ctx i_ctyp) (smt_cval ctx i) in
-      let len = bvadd i' (bvint ctx.lbits_index (Z.of_int 1)) in
-      Fn ("Bits", [len; Fn ("bvand", [bvmask ctx len; unsigned_size ctx (lbits_size ctx) n (smt_cval ctx vec)])])
-           *)
-    | bv_ctyp, i_ctyp, j_ctyp, ret_ctyp ->
-        let* vec = smt_cval vec in
-        let sz, vec = to_fbits bv_ctyp vec in
-        let* i' = bind (smt_cval i) (signed_size ~into:sz ~from:(int_size i_ctyp)) in
-        let* j' = bind (smt_cval j) (signed_size ~into:sz ~from:(int_size j_ctyp)) in
-        let len = bvadd (bvadd i' (bvneg j')) (bvint sz (Z.of_int 1)) in
-        let extracted = bvand (bvlshr vec j') (fbits_mask sz len) in
-        smt_conversion ~into:ret_ctyp ~from:(CT_fbits sz) extracted
-
-  let builtin_vector_subrange_inc vec i j ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, cval_ctyp j, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits _ ->
-        let top = n - 1 in
-        let* vec = smt_cval vec in
-        return (Extract (top - Z.to_int i, top - Z.to_int j, n, vec))
-    | _ -> builtin_type_error "vector_subrange_inc" [vec; i; j] (Some ret_ctyp)
-
-  let builtin_vector_update vec i x ret_ctyp =
+  (* Bitvector updates are verified; this is the fallback for generic vectors. *)
+  let builtin_generic_vector_update vec i x ret_ctyp =
     match (cval_ctyp vec, cval_ctyp i, cval_ctyp x, ret_ctyp) with
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 > Z.to_int i && Z.to_int i > 0 ->
-        assert (n = m);
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, Z.to_int i + 1, n, bv) in
-        let bot = Extract (Z.to_int i - 1, 0, n, bv) in
-        return (Fn ("concat", [top; Fn ("concat", [x; bot])]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 = Z.to_int i && Z.to_int i > 0 ->
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let bot = Extract (Z.to_int i - 1, 0, n, bv) in
-        return (Fn ("concat", [x; bot]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 > Z.to_int i && Z.to_int i = 0 ->
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, 1, n, bv) in
-        return (Fn ("concat", [top; x]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 = 0 && Z.to_int i = 0 -> smt_cval x
-    | CT_fbits n, i_ctyp, _, CT_fbits m ->
-        assert (n = m);
-        let* bv = smt_cval vec in
-        let* bit = smt_cval x in
-        (* Sail type system won't allow us to index out of range *)
-        let* shift = bind (smt_cval i) (unsigned_size ~checked:false ~into:n ~from:(int_size i_ctyp)) in
-        let mask = bvnot (bvshl (ZeroExtend (n, n - 1, bvone 1)) shift) in
-        let shifted_bit = bvshl (ZeroExtend (n, n - 1, bit)) shift in
-        return (bvor (bvand mask bv) shifted_bit)
-    | CT_lbits, i_ctyp, _, CT_lbits ->
-        let* bv = smt_cval vec in
-        let* bit = smt_cval x in
-        (* Sail type system won't allow us to index out of range *)
-        let* shift = bind (smt_cval i) (unsigned_size ~checked:false ~into:lbits_size ~from:(int_size i_ctyp)) in
-        let mask = bvnot (bvshl (ZeroExtend (lbits_size, lbits_size - 1, bvone 1)) shift) in
-        let shifted_bit = bvshl (ZeroExtend (lbits_size, lbits_size - 1, bit)) shift in
-        let contents = bvor (bvand mask (Fn ("contents", [bv]))) shifted_bit in
-        return (Fn ("Bits", [Fn ("len", [bv]); contents]))
     | CT_fvector (len, ctyp), i_ctyp, _, CT_fvector (len_out, _) ->
         assert (len = len_out);
         let* l = current_location in
@@ -1120,243 +779,8 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         return (Fn ("vupdate", [vec; i; x]))
     | _ -> builtin_type_error "vector_update" [vec; i; x] (Some ret_ctyp)
 
-  let builtin_vector_update_inc vec i x ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, cval_ctyp x, ret_ctyp) with
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 > Z.to_int i && Z.to_int i > 0 ->
-        assert (n = m);
-        let i = n - 1 - Z.to_int i in
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, i + 1, n, bv) in
-        let bot = Extract (i - 1, 0, n, bv) in
-        return (Fn ("concat", [top; Fn ("concat", [x; bot])]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 = Z.to_int i && Z.to_int i > 0 ->
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, 1, n, bv) in
-        return (Fn ("concat", [top; x]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 > Z.to_int i && Z.to_int i = 0 ->
-        let i = n - 1 - Z.to_int i in
-        let* bv = smt_cval vec in
-        let* x = smt_cval x in
-        let bot = Extract (i - 1, 0, n, bv) in
-        return (Fn ("concat", [x; bot]))
-    | CT_fbits n, CT_constant i, _, CT_fbits m when n - 1 = 0 && Z.to_int i = 0 -> smt_cval x
-    | _ -> builtin_type_error "vector_update_inc" [vec; i; x] (Some ret_ctyp)
-
-  let builtin_vector_update_subrange vec i j x ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, cval_ctyp j, cval_ctyp x, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when n - 1 > Z.to_int i && Z.to_int j > 0 ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, Z.to_int i + 1, n, vec) in
-        let bot = Extract (Z.to_int j - 1, 0, n, vec) in
-        return (Fn ("concat", [top; Fn ("concat", [x; bot])]))
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when n - 1 = Z.to_int i && Z.to_int j > 0 ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let bot = Extract (Z.to_int j - 1, 0, n, vec) in
-        return (Fn ("concat", [x; bot]))
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when n - 1 > Z.to_int i && Z.to_int j = 0 ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, Z.to_int i + 1, n, vec) in
-        return (Fn ("concat", [top; x]))
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when n - 1 = Z.to_int i && Z.to_int j = 0 ->
-        smt_cval x
-    | CT_fbits n, ctyp_i, ctyp_j, ctyp_x, CT_fbits m ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* i' = bind (smt_cval i) (signed_size ~into:n ~from:(int_size ctyp_i)) in
-        let* j' = bind (smt_cval j) (signed_size ~into:n ~from:(int_size ctyp_j)) in
-        let* x' = bind (smt_cval x) (smt_conversion ~into:(CT_fbits n) ~from:ctyp_x) in
-        let len = bvadd (bvadd i' (bvneg j')) (bvint n (Z.of_int 1)) in
-        let mask = bvshl (fbits_mask n len) j' in
-        return (bvor (bvand vec (bvnot mask)) (bvand (bvshl x' j') mask))
-    | bv_ctyp, ctyp_i, ctyp_j, ctyp_x, CT_lbits ->
-        let* sz, bv = fmap (to_fbits bv_ctyp) (smt_cval vec) in
-        let* i = bind (smt_cval i) (signed_size ~into:sz ~from:(int_size ctyp_i)) in
-        let* j = bind (smt_cval j) (signed_size ~into:sz ~from:(int_size ctyp_j)) in
-        let* x = bind (smt_cval x) (smt_conversion ~into:(CT_fbits sz) ~from:ctyp_x) in
-        let len = bvadd (bvadd i (bvneg j)) (bvpint sz (Z.of_int 1)) in
-        let mask = bvshl (fbits_mask sz len) j in
-        let contents = bvor (bvand bv (bvnot mask)) (bvand (bvshl x j) mask) in
-        let* index = signed_size ~into:lbits_index ~from:sz len in
-        return (Fn ("Bits", [index; contents]))
-    | _ -> builtin_type_error "vector_update_subrange" [vec; i; j; x] (Some ret_ctyp)
-
-  let builtin_vector_update_subrange_inc vec i j x ret_ctyp =
-    match (cval_ctyp vec, cval_ctyp i, cval_ctyp j, cval_ctyp x, ret_ctyp) with
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when 0 < Z.to_int i && Z.to_int j < n - 1 ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, n - 1 - Z.to_int i, n, vec) in
-        let bot = Extract (n - 1 - (Z.to_int j + 1), 0, n, vec) in
-        return (Fn ("concat", [top; Fn ("concat", [x; bot])]))
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when Z.to_int i = 0 && Z.to_int j < n - 1 ->
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let bot = Extract (n - 1 - (Z.to_int j + 1), 0, n, vec) in
-        return (Fn ("concat", [x; bot]))
-    | CT_fbits n, CT_constant i, CT_constant j, CT_fbits sz, CT_fbits m when 0 < Z.to_int i && Z.to_int j = n - 1 ->
-        assert (n = m);
-        let* vec = smt_cval vec in
-        let* x = smt_cval x in
-        let top = Extract (n - 1, n - 1 - (Z.to_int i - 1), n, vec) in
-        return (Fn ("concat", [top; x]))
-    | _ -> builtin_type_error "vector_update_subrange_inc" [vec; i; j; x] (Some ret_ctyp)
-
-  let builtin_get_slice_int v1 v2 v3 ret_ctyp =
-    match (cval_ctyp v1, cval_ctyp v2, cval_ctyp v3, ret_ctyp) with
-    | CT_constant len, ctyp, CT_constant start, CT_fbits ret_sz ->
-        let len = Z.to_int len in
-        let start = Z.to_int start in
-        let in_sz = int_size ctyp in
-        let* smt =
-          if in_sz < len + start then bind (smt_cval v2) (signed_size ~into:(len + start) ~from:in_sz) else smt_cval v2
-        in
-        return (Extract (start + len - 1, start, in_sz, smt))
-    | CT_lint, CT_lint, CT_constant start, CT_lbits when Z.equal start Z.zero ->
-        let* v1 = smt_cval v1 in
-        let len = Extract (lbits_index - 1, 0, lint_size, v1) in
-        let* contents = bind (smt_cval v2) (unsigned_size ~into:lbits_size ~from:lint_size) in
-        return (Fn ("Bits", [len; bvand (bvmask len) contents]))
-    | ctyp1, ctyp2, ctyp3, ret_ctyp ->
-        let* smt1 = smt_cval v1 in
-        let* len = signed_size ~into:lbits_index ~from:(int_size ctyp1) smt1 in
-        let* smt2 = bind (smt_cval v2) (signed_size ~into:lbits_size ~from:(int_size ctyp2)) in
-        let* smt3 = bind (smt_cval v3) (signed_size ~into:lbits_size ~from:(int_size ctyp3)) in
-        let result = Fn ("Bits", [len; bvand (bvmask len) (bvlshr smt2 smt3)]) in
-        smt_conversion ~into:ret_ctyp ~from:CT_lbits result
-
-  let builtin_pow2 v ret_ctyp =
-    match (cval_ctyp v, ret_ctyp) with
-    | CT_constant n, _ when Z.geq n Z.zero -> return (bvint (int_size ret_ctyp) (Z.shift_left Z.one (Z.to_int n)))
-    | ctyp, _ ->
-        (* TODO: Check we haven't shifted too far *)
-        let sz = int_size ctyp in
-        let ret_sz = int_size ret_ctyp in
-        let* shift = bind (smt_cval v) (signed_size ~into:ret_sz ~from:sz) in
-        return (bvshl (bvone ret_sz) shift)
-
-  let builtin_count_leading_zeros v ret_ctyp =
-    let rec lzcnt ret_sz sz smt =
-      if sz == 1 then Ite (Fn ("=", [Extract (0, 0, sz, smt); bvzero 1]), bvint ret_sz (Z.of_int 1), bvint ret_sz Z.zero)
-      else (
-        assert (sz land (sz - 1) = 0);
-        let hsz = sz / 2 in
-        Ite
-          ( Fn ("=", [Extract (sz - 1, hsz, sz, smt); bvzero hsz]),
-            Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); lzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))]),
-            lzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))
-          )
-      )
-    in
-    let smallest_greater_power_of_two n =
-      let m = ref 1 in
-      while !m < n do
-        m := !m lsl 1
-      done;
-      assert (!m land (!m - 1) = 0);
-      !m
-    in
-    let ret_sz = int_size ret_ctyp in
-    let* smt = smt_cval v in
-    match cval_ctyp v with
-    | CT_fbits sz when sz land (sz - 1) = 0 -> return (lzcnt ret_sz sz smt)
-    | CT_fbits sz ->
-        let padded_sz = smallest_greater_power_of_two sz in
-        let padding = bvzero (padded_sz - sz) in
-        assert (padded_sz > sz);
-        return
-          (Fn
-             ( "bvsub",
-               [lzcnt ret_sz padded_sz (Fn ("concat", [padding; smt])); bvint ret_sz (Z.of_int (padded_sz - sz))]
-             )
-          )
-    | CT_lbits ->
-        if ret_sz > lbits_index then
-          return
-            (Fn
-               ( "bvsub",
-                 [
-                   lzcnt ret_sz lbits_size (Fn ("contents", [smt]));
-                   Fn
-                     ( "bvsub",
-                       [
-                         bvint ret_sz (Z.of_int lbits_size);
-                         Fn ("concat", [bvzero (ret_sz - lbits_index); Fn ("len", [smt])]);
-                       ]
-                     );
-                 ]
-               )
-            )
-        else (
-          let leading_zeros =
-            Fn
-              ( "bvsub",
-                [
-                  lzcnt lbits_index lbits_size (Fn ("contents", [smt]));
-                  Fn ("bvsub", [bvint lbits_index (Z.of_int lbits_size); Fn ("len", [smt])]);
-                ]
-              )
-          in
-          return (Extract (ret_sz - 1, 0, lbits_index, leading_zeros))
-        )
-    | _ -> builtin_type_error "count_leading_zeros" [v] (Some ret_ctyp)
-
-  let builtin_count_trailing_zeros v ret_ctyp =
-    let rec tzcnt ret_sz sz smt =
-      if sz == 1 then Ite (Fn ("=", [smt; bvzero 1]), bvint ret_sz (Z.of_int 1), bvint ret_sz Z.zero)
-      else (
-        assert (sz land (sz - 1) = 0);
-        let hsz = sz / 2 in
-        Ite
-          ( Fn ("=", [Extract (hsz - 1, 0, sz, smt); bvzero hsz]),
-            Fn ("bvadd", [bvint ret_sz (Z.of_int hsz); tzcnt ret_sz hsz (Extract (sz - 1, hsz, sz, smt))]),
-            tzcnt ret_sz hsz (Extract (hsz - 1, 0, sz, smt))
-          )
-      )
-    in
-    let smallest_greater_power_of_two n =
-      let m = ref 1 in
-      while !m < n do
-        m := !m lsl 1
-      done;
-      assert (!m land (!m - 1) = 0);
-      !m
-    in
-    let ret_sz = int_size ret_ctyp in
-    let* smt = smt_cval v in
-    match cval_ctyp v with
-    | CT_fbits sz when sz land (sz - 1) = 0 -> return (tzcnt ret_sz sz smt)
-    | CT_fbits sz ->
-        let padded_sz = smallest_greater_power_of_two sz in
-        let padding = bvone (padded_sz - sz) in
-        assert (padded_sz > sz);
-        return (tzcnt ret_sz padded_sz (Fn ("concat", [padding; smt])))
-    | CT_lbits ->
-        if ret_sz > lbits_index then
-          return
-            (tzcnt ret_sz lbits_size
-               (Fn
-                  ( "bvor",
-                    [
-                      Fn
-                        ( "bvshl",
-                          [bvone lbits_size; Fn ("concat", [bvzero (lbits_size - lbits_index); Fn ("len", [smt])])]
-                        );
-                      Fn ("contents", [smt]);
-                    ]
-                  )
-               )
-            )
-        else failwith "count_trailing_zeros: unimplemented for lbits with small return size"
-    | _ -> builtin_type_error "count_trailing_zeros" [v] (Some ret_ctyp)
+  let builtin_vector_update vec i x ret_ctyp =
+    verified3 Extraction.SmtIndex.gen_vector_update builtin_generic_vector_update vec i x ret_ctyp
 
   let rec builtin_eq_anything x y =
     match (cval_ctyp x, cval_ctyp y) with
@@ -1410,7 +834,8 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
         let* x = smt_cval x in
         let* y = smt_cval y in
         return (Fn ("=", [x; y]))
-    | (CT_constant _ | CT_fint _ | CT_lint), (CT_constant _ | CT_fint _ | CT_lint) -> builtin_eq_int x y
+    | (CT_constant _ | CT_fint _ | CT_lint), (CT_constant _ | CT_fint _ | CT_lint) ->
+        verified_comparison Extraction.SmtInt.gen_eq_int "eq_int" x y
     | CT_unit, CT_unit -> return (Bool_lit true)
     | CT_enum _, CT_enum _ ->
         let* x = smt_cval x in
@@ -1471,79 +896,75 @@ module Make (Config : CONFIG) (Primop_gen : PRIMOP_GEN) = struct
     Some (fun args ret_ctyp -> match args with [v1; v2; v3] -> f v1 v2 v3 ret_ctyp | _ -> arity_error)
 
   let builtin ?(allow_io = true) ?(undefined = Undefined_disable) = function
-    | "eq_bit" -> binary_primop (binary_smt "=")
-    | "eq_bool" -> binary_primop (binary_smt "=")
+    | "eq_bit" -> verified_only "eq_bit" Extraction.SmtBits.gen_eq_bits
+    | "eq_bool" -> verified_only "eq_bool" Extraction.SmtPrims.gen_eq_bool
     | "eq_string" -> binary_primop (binary_smt "=")
-    | "eq_int" -> binary_primop_simple builtin_eq_int
+    | "eq_int" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_eq_int "eq_int")
     | "not" -> unary_primop (unary_smt "not")
-    | "lt" -> binary_primop_simple builtin_lt
-    | "lteq" -> binary_primop_simple builtin_lteq
-    | "gt" -> binary_primop_simple builtin_gt
-    | "gteq" -> binary_primop_simple builtin_gteq
-    | "add_int" -> binary_primop builtin_add_int
-    | "sub_int" -> binary_primop builtin_sub_int
-    | "mult_int" -> binary_primop builtin_mult_int
-    | "neg_int" -> unary_primop builtin_neg_int
-    | "abs_int" -> unary_primop builtin_abs_int
-    | "max_int" -> binary_primop builtin_max_int
-    | "min_int" -> binary_primop builtin_min_int
-    | "tdiv_int" -> binary_primop builtin_tdiv_int
-    | "tmod_int" -> binary_primop builtin_tmod_int
-    | "ediv_int" -> binary_primop builtin_ediv_int
-    | "emod_int" -> binary_primop builtin_emod_int
-    | "pow2" -> unary_primop builtin_pow2
-    | "zeros" -> unary_primop builtin_zeros
-    | "ones" -> unary_primop builtin_ones
-    | "zero_extend" -> binary_primop builtin_zero_extend
-    | "sign_extend" -> binary_primop builtin_sign_extend
-    | "sail_signed" -> unary_primop builtin_signed
-    | "sail_unsigned" -> unary_primop builtin_unsigned
-    | "slice" -> ternary_primop builtin_slice
-    | "slice_inc" -> ternary_primop builtin_slice_inc
-    | "add_bits" -> binary_primop (builtin_arith_bits "bvadd")
-    | "add_bits_int" -> binary_primop (builtin_arith_bits_int "bvadd")
-    | "sub_bits" -> binary_primop (builtin_arith_bits "bvsub")
-    | "sub_bits_int" -> binary_primop (builtin_arith_bits_int "bvsub")
-    | "append" -> binary_primop builtin_append
-    | "get_slice_int" -> ternary_primop builtin_get_slice_int
+    | "lt" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_lt "lt")
+    | "lteq" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_lteq "lteq")
+    | "gt" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_gt "gt")
+    | "gteq" -> binary_primop_simple (verified_comparison Extraction.SmtInt.gen_gteq "gteq")
+    | "add_int" -> verified_only "add_int" Extraction.SmtInt.gen_add_int
+    | "sub_int" -> verified_only "sub_int" Extraction.SmtInt.gen_sub_int
+    | "mult_int" -> verified_only "mult_int" Extraction.SmtInt.gen_mult_int
+    | "neg_int" -> verified_only "neg_int" Extraction.SmtInt.gen_neg_int
+    | "abs_int" -> verified_only "abs_int" Extraction.SmtInt.gen_abs_int
+    | "sub_nat" -> verified_only "sub_nat" Extraction.SmtInt.gen_sub_nat
+    | "max_int" -> verified_only "max_int" Extraction.SmtInt.gen_max_int
+    | "min_int" -> verified_only "min_int" Extraction.SmtInt.gen_min_int
+    | "tdiv_int" -> verified_only "tdiv_int" Extraction.SmtInt.gen_tdiv_int
+    | "tmod_int" -> verified_only "tmod_int" Extraction.SmtInt.gen_tmod_int
+    | "ediv_int" -> verified_only "ediv_int" Extraction.SmtInt.gen_ediv_int
+    | "emod_int" -> verified_only "emod_int" Extraction.SmtInt.gen_emod_int
+    | "pow2" -> verified_only "pow2" Extraction.SmtInt.gen_pow2
+    | ("shl_int" | "shl_mach_int") as name -> verified_only name Extraction.SmtInt.gen_shl_int
+    | ("shr_int" | "shr_mach_int") as name -> verified_only name Extraction.SmtInt.gen_shr_int
+    | "zeros" -> verified_only "zeros" Extraction.SmtExtend.gen_zeros
+    | "ones" -> verified_only "ones" Extraction.SmtExtend.gen_ones
+    | "zero_extend" -> verified_only "zero_extend" Extraction.SmtExtend.gen_zero_extend
+    | "sign_extend" -> verified_only "sign_extend" Extraction.SmtExtend.gen_sign_extend
+    | "sail_signed" -> verified_only "sail_signed" Extraction.SmtConv.gen_signed
+    | "sail_unsigned" -> verified_only "sail_unsigned" Extraction.SmtConv.gen_unsigned
+    | "slice" -> verified_only "slice" Extraction.SmtIndex.gen_slice
+    | "slice_inc" -> verified_only "slice_inc" Extraction.SmtIndex.gen_slice_inc
+    | "add_bits" -> verified_only "add_bits" Extraction.SmtBits.gen_add_bits
+    | "add_bits_int" -> verified_only "add_bits_int" Extraction.SmtBits.gen_add_bits_int
+    | "sub_bits" -> verified_only "sub_bits" Extraction.SmtBits.gen_sub_bits
+    | "sub_bits_int" -> verified_only "sub_bits_int" Extraction.SmtBits.gen_sub_bits_int
+    | "append" | "append_64" -> verified_only "append" Extraction.SmtExtend.gen_append
+    | "get_slice_int" -> verified_only "get_slice_int" Extraction.SmtConv.gen_get_slice_int
     | "eq_bits" -> binary_primop_simple builtin_eq_bits
     | "neq_bits" -> binary_primop_simple builtin_neq_bits
-    | "not_bits" -> unary_primop builtin_not_bits
-    | "sail_truncate" -> binary_primop builtin_sail_truncate
-    | "sail_truncateLSB" -> binary_primop builtin_sail_truncateLSB
-    | "shiftl" -> binary_primop (builtin_shift "bvshl")
-    | "shiftr" -> binary_primop (builtin_shift "bvlshr")
-    | "arith_shiftr" -> binary_primop (builtin_shift "bvashr")
-    | "shift_bits_left" -> binary_primop (builtin_shift_by_bits "bvshl")
-    | "shift_bits_right" -> binary_primop (builtin_shift_by_bits "bvlshr")
-    | "and_bits" -> binary_primop (builtin_bitwise "bvand")
-    | "or_bits" -> binary_primop (builtin_bitwise "bvor")
-    | "xor_bits" -> binary_primop (builtin_bitwise "bvxor")
+    | "not_bits" -> verified_only "not_bits" Extraction.SmtBits.gen_not_bits
+    | "sail_truncate" -> verified_only "sail_truncate" Extraction.SmtExtend.gen_truncate
+    | "sail_truncateLSB" -> verified_only "sail_truncateLSB" Extraction.SmtExtend.gen_truncateLSB
+    | "shiftl" -> verified_only "shiftl" Extraction.SmtShift.gen_shiftl
+    | "shiftr" -> verified_only "shiftr" Extraction.SmtShift.gen_shiftr
+    | "arith_shiftr" -> verified_only "arith_shiftr" Extraction.SmtShift.gen_arith_shiftr
+    | "shift_bits_left" -> verified_only "shift_bits_left" Extraction.SmtShift.gen_shift_bits_left
+    | "shift_bits_right" -> verified_only "shift_bits_right" Extraction.SmtShift.gen_shift_bits_right
+    | "and_bits" -> verified_only "and_bits" Extraction.SmtBits.gen_and_bits
+    | "or_bits" -> verified_only "or_bits" Extraction.SmtBits.gen_or_bits
+    | "xor_bits" -> verified_only "xor_bits" Extraction.SmtBits.gen_xor_bits
     | "vector_init" -> binary_primop builtin_vector_init
-    | "bitvector_access" -> binary_primop builtin_vector_access
-    | "bitvector_access_inc" -> binary_primop builtin_vector_access_inc
-    | "vector_access" -> binary_primop builtin_vector_access
-    | "vector_access_inc" -> binary_primop builtin_vector_access_inc
-    | "vector_subrange" -> ternary_primop builtin_vector_subrange
-    | "vector_subrange_inc" -> ternary_primop builtin_vector_subrange_inc
+    | "bitvector_access" -> binary_primop (verified2 Extraction.SmtIndex.gen_vector_access builtin_generic_vector_access)
+    | "bitvector_access_inc" -> verified_only "vector_access_inc" Extraction.SmtIndex.gen_vector_access_inc
+    | "vector_access" -> binary_primop (verified2 Extraction.SmtIndex.gen_vector_access builtin_generic_vector_access)
+    | "vector_access_inc" -> verified_only "vector_access_inc" Extraction.SmtIndex.gen_vector_access_inc
+    | "vector_subrange" -> verified_only "vector_subrange" Extraction.SmtIndex.gen_vector_subrange
+    | "vector_subrange_inc" -> verified_only "vector_subrange_inc" Extraction.SmtIndex.gen_vector_subrange_inc
     | "vector_update" -> ternary_primop builtin_vector_update
-    | "vector_update_inc" -> ternary_primop builtin_vector_update_inc
-    | "vector_update_subrange" ->
-        Some
-          (fun args ret_ctyp ->
-            match args with [v1; v2; v3; v4] -> builtin_vector_update_subrange v1 v2 v3 v4 ret_ctyp | _ -> arity_error
-          )
+    | "vector_update_inc" -> verified_only "vector_update_inc" Extraction.SmtIndex.gen_vector_update_inc
+    | "vector_update_subrange" -> verified_only "vector_update_subrange" Extraction.SmtIndex.gen_vector_update_subrange
     | "vector_update_subrange_inc" ->
-        Some
-          (fun args ret_ctyp ->
-            match args with
-            | [v1; v2; v3; v4] -> builtin_vector_update_subrange_inc v1 v2 v3 v4 ret_ctyp
-            | _ -> arity_error
-          )
-    | "length" -> unary_primop builtin_length
-    | "replicate_bits" -> binary_primop builtin_replicate_bits
-    | "count_leading_zeros" -> unary_primop builtin_count_leading_zeros
-    | "count_trailing_zeros" -> unary_primop builtin_count_trailing_zeros
+        verified_only "vector_update_subrange_inc" Extraction.SmtIndex.gen_vector_update_subrange_inc
+    | "length" -> unary_primop (verified1 Extraction.SmtBits.gen_length builtin_vector_length)
+    | "replicate_bits" -> verified_only "replicate_bits" Extraction.SmtIndex.gen_replicate_bits
+    | "count_leading_zeros" -> verified_only "count_leading_zeros" Extraction.SmtConv.gen_count_leading_zeros
+    | "count_trailing_zeros" -> verified_only "count_trailing_zeros" Extraction.SmtConv.gen_count_trailing_zeros
+    | "set_slice" -> verified_only "set_slice_bits" Extraction.SmtConv.gen_set_slice
+    | "set_slice_int" -> verified_only "set_slice_int" Extraction.SmtConv.gen_set_slice_int
     | "eq_real" -> binary_primop (binary_smt "=")
     | "neg_real" -> unary_primop (unary_smt "-")
     | "add_real" -> binary_primop (binary_smt "+")
