@@ -1158,9 +1158,12 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
       wrap_with_pure as_monadic (doc_exp false ctx exp ^^ dot ^^ doc_id_ctor ctx id)
   | E_struct_update (exp, fexps) ->
       let args = List.map d_of_field fexps in
-      (* TODO *)
       wrap_with_pure as_monadic
-        (braces (space ^^ doc_exp false ctx exp ^^ string " with " ^^ separate (comma ^^ space) args ^^ space))
+        (group
+           (braces
+              (space ^^ doc_exp false ctx exp ^^ string " with " ^^ align (separate (comma ^^ break 1) args) ^^ space)
+           )
+        )
   | E_match (discr, brs) ->
       let is_match_bv = is_match_bv brs in
       let as_monadic' =
