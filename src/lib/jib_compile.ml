@@ -1417,7 +1417,7 @@ module Make (C : CONFIG) = struct
               ilabel post_exception_handlers_label;
             ],
           (fun clexp -> icopy l clexp (V_id (try_return_id, ctyp))),
-          []
+          [iclear ctyp try_return_id]
         )
     | AE_if (aval, then_aexp, else_aexp, if_typ) ->
         let ctx = update_coverage_override uannot ctx in
