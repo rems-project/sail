@@ -1590,8 +1590,8 @@ def decodeCompareAndBranch (imm19 : (BitVec 19)) (Rt : (BitVec 5)) : (Option ast
 /-- Type quantifiers: m : Nat, n : Nat, t : Nat, 0 ≤ t ∧ t ≤ 31, 0 ≤ n ∧ n ≤ 31, 0 ≤ m
   ∧ m ≤ 31 -/
 def execute_StoreRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := SailME.run do
-  let base_addr ← do (rX n)
-  let offset ← do (rX m)
+  let base_addr ← (rX n)
+  let offset ← (rX m)
   let addr := (base_addr + offset)
   let accdesc := (create_writeAccessDescriptor ())
   let addr ← (( do
@@ -1600,14 +1600,14 @@ def execute_StoreRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := SailME.r
     | none => SailME.throw (() : Unit) ) : SailME Unit (BitVec addr_size) )
   let _ : Unit := (wMem_Addr addr)
   writeReg _PC (BitVec.addInt (← readReg _PC) 4)
-  let data ← do (rX t)
+  let data ← (rX t)
   (wMem addr data accdesc)
 
 /-- Type quantifiers: m : Nat, n : Nat, t : Nat, 0 ≤ t ∧ t ≤ 31, 0 ≤ n ∧ n ≤ 31, 0 ≤ m
   ∧ m ≤ 31 -/
 def execute_LoadRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := SailME.run do
-  let base_addr ← do (rX n)
-  let offset ← do (rX m)
+  let base_addr ← (rX n)
+  let offset ← (rX m)
   let addr := (base_addr + offset)
   let accdesc := (create_readAccessDescriptor ())
   let addr ← (( do
@@ -1615,15 +1615,15 @@ def execute_LoadRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := SailME.ru
     | .some addr => (pure addr)
     | none => SailME.throw (() : Unit) ) : SailME Unit (BitVec addr_size) )
   writeReg _PC (BitVec.addInt (← readReg _PC) 4)
-  let data ← do (rMem addr accdesc)
+  let data ← (rMem addr accdesc)
   (wX t data)
 
 /-- Type quantifiers: m : Nat, n : Nat, d : Nat, 0 ≤ d ∧ d ≤ 31, 0 ≤ n ∧ n ≤ 31, 0 ≤ m
   ∧ m ≤ 31 -/
 def execute_ExclusiveOr (d : Nat) (n : Nat) (m : Nat) : SailM Unit := do
   writeReg _PC (BitVec.addInt (← readReg _PC) 4)
-  let operand1 ← do (rX n)
-  let operand2 ← do (rX m)
+  let operand1 ← (rX n)
+  let operand2 ← (rX m)
   (wX d (operand1 ^^^ operand2))
 
 def execute_DataMemoryBarrier (types : MBReqTypes) : SailM Unit := do
@@ -1632,11 +1632,11 @@ def execute_DataMemoryBarrier (types : MBReqTypes) : SailM Unit := do
 
 /-- Type quantifiers: t : Nat, 0 ≤ t ∧ t ≤ 31 -/
 def execute_CompareAndBranch (t : Nat) (offset : (BitVec 64)) : SailM Unit := do
-  let operand ← do (rX t)
+  let operand ← (rX t)
   if ((operand == 0x0000000000000000#64) : Bool)
   then
     (do
-      let base ← do (rPC ())
+      let base ← (rPC ())
       let addr := (base + offset)
       (wPC addr))
   else writeReg _PC (BitVec.addInt (← readReg _PC) 4)
@@ -1665,7 +1665,7 @@ def fetch_and_execute (_ : Unit) : SailM Unit := SailME.run do
     match (translate_address (← readReg _PC) accdesc) with
     | .some addr => (pure addr)
     | none => SailME.throw (() : Unit) ) : SailME Unit (BitVec addr_size) )
-  let machineCode ← do (iFetch addr accdesc)
+  let machineCode ← (iFetch addr accdesc)
   let instr := (decode machineCode)
   match instr with
   | .some instr => (execute instr)
