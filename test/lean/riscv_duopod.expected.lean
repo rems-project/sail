@@ -252,7 +252,7 @@ def execute_LOAD (imm : (BitVec 12)) (rs1 : (BitVec 5)) (rd : (BitVec 5)) : Sail
   (wX rd result)
 
 def execute_ITYPE (imm : (BitVec 12)) (rs1 : (BitVec 5)) (rd : (BitVec 5)) (id_3 : iop) : SailM Unit := do
-  let rs1_val ← do (rX rs1)
+  let rs1_val ← (rX rs1)
   let imm_ext : xlenbits := (EXTS (m := 64) imm)
   let result := (rs1_val + imm_ext)
   (wX rd result)
