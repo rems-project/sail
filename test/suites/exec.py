@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 
 
@@ -7,12 +8,21 @@ from sailtest import *
 _SUITE_DIR = os.path.join(TEST_DIR, "exec")
 
 
-def _no_valgrind():
-    try:
-        subprocess.call(["valgrind", "--version"])
-        return False
-    except FileNotFoundError:
-        return True
+def _leak_checker():
+    """Return a command prefix that runs a binary under a leak checker, or None.
+
+    Prefers valgrind; falls back to the `leaks` tool on macOS, where valgrind
+    is generally unavailable. `leaks --atExit` exits non-zero if the process
+    leaked any memory.
+    """
+    if shutil.which("valgrind"):
+        return (
+            "valgrind --leak-check=full --track-origins=yes"
+            " --errors-for-leak-kinds=all --error-exitcode=2"
+        )
+    if sys.platform == "darwin" and shutil.which("leaks"):
+        return "leaks --quiet --atExit --"
+    return None
 
 
 class _ExecCBase(SailTest):
@@ -28,12 +38,13 @@ class _ExecCBase(SailTest):
         actually_cpp=False,
         expected_failures=None,
     ):
-        """Run a C/C++ test suite, handling the valgrind-unavailable case."""
+        """Run a C/C++ test suite, handling the leak-checker-unavailable case."""
         self.banner(
-            f"Testing {name} with C options: {c_opts} Sail options: {sail_opts} valgrind: {valgrind}"
+            f"Testing {name} with C options: {c_opts} Sail options: {sail_opts} leak check: {valgrind}"
         )
-        if valgrind and _no_valgrind():
-            print("skipping because no valgrind found")
+        leak_checker = _leak_checker() if valgrind else None
+        if valgrind and leak_checker is None:
+            print("skipping because no leak checker (valgrind or macOS leaks) found")
             self.add_results(Results(name))
             return
         extension = "cpp" if actually_cpp else "c"
@@ -56,11 +67,7 @@ class _ExecCBase(SailTest):
             if os.path.exists(f"{basename}.err_expect"):
                 step(f"diff {basename}.err_result {basename}.err_expect")
             if valgrind and not basename.startswith("fail"):
-                step(
-                    f"valgrind --leak-check=full --track-origins=yes"
-                    f" --errors-for-leak-kinds=all --error-exitcode=2 ./{basename}.bin",
-                    expected_status=1 if basename.startswith("fail") else 0,
-                )
+                step(f"{leak_checker} ./{basename}.bin")
             if not args.keep_intermediate:
                 step(
                     f"rm {basename}.{extension} {basename}.h {basename}.bin {basename}.result"
@@ -79,7 +86,7 @@ class _ExecCBase(SailTest):
 class ExecCTests(_ExecCBase):
     def run(self):
         self._run_c_tests("unoptimized C", "", "--c-no-mangle", False)
-        self._run_c_tests("unoptimized C", "", "", False)
+        self._run_c_tests("unoptimized C", "", "", True)
         self._run_c_tests("optimized C", "-O2", "-O", True)
         self._run_c_tests("constant folding", "", "-Oconstant_fold", False)
         self._run_c_tests(
