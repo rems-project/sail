@@ -327,6 +327,15 @@ Definition access_inc (x : bvn) (n : Z) : bvn := access x (width x - 1 - n).
 Definition update_bit_inc (x : bvn) (n : Z) (b : bit) : bvn :=
   update_bit x (width x - 1 - n) b.
 
+(** Updates with increasing indices, as defined by [update_inc] and
+    [update_subrange_inc] in [sail_lib.ml]. The bit to write in
+    [update_inc] is a bitvector of width 1. *)
+Definition update_inc (x : bvn) (n : Z) (b : bvn) : bvn :=
+  set_slice x (width x - 1 - n) b.
+
+Definition update_subrange_inc (x : bvn) (n m : Z) (y : bvn) : bvn :=
+  update_subrange x (width x - 1 - n) (width x - 1 - m) y.
+
 Definition add_bits_carry (x y : bvn) : option (bit * bvn) :=
   match add_bits x y with
   | None => None

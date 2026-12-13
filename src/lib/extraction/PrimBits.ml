@@ -434,6 +434,18 @@ let access_inc x n =
 let update_bit_inc x n b =
   update_bit x (Z.sub (Z.sub (width x) Big_int_Z.unit_big_int) n) b
 
+(** val update_inc : bvn -> Big_int_Z.big_int -> bvn -> bvn **)
+
+let update_inc x n b =
+  set_slice x (Z.sub (Z.sub (width x) Big_int_Z.unit_big_int) n) b
+
+(** val update_subrange_inc :
+    bvn -> Big_int_Z.big_int -> Big_int_Z.big_int -> bvn -> bvn **)
+
+let update_subrange_inc x n m y =
+  update_subrange x (Z.sub (Z.sub (width x) Big_int_Z.unit_big_int) n)
+    (Z.sub (Z.sub (width x) Big_int_Z.unit_big_int) m) y
+
 (** val add_bits_carry : bvn -> bvn -> (bit * bvn) option **)
 
 let add_bits_carry x y =

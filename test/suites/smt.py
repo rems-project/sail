@@ -22,13 +22,7 @@ _skip_tests = {
     "arith_FFL_5_unsat": {"cvc4"},
 }
 
-_xfails = {
-    "append_lbits_overflow.unsat.sail": "Known bug",
-    "conversions.unsat.sail": "Known bug",
-    "sign_extend_var.unsat.sail": "Known bug",
-    "unsigned_lbits_top_bit.unsat.sail": "Known bug",
-    "vector_subrange_var.unsat.sail": "Known bug",
-}
+_xfails = {}
 
 
 @suite("smt", _SUITE_DIR)

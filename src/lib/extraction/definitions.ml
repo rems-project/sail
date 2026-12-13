@@ -8,24 +8,27 @@ open Numbers
 (** val bv_modulus : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_modulus n =
-  Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) (Z.of_N n)
+  BinInt.Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+    (BinInt.Z.of_N n)
 
 (** val bv_half_modulus : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_half_modulus n =
-  Z.div (bv_modulus n) (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+  BinInt.Z.div (bv_modulus n) (Big_int_Z.mult_int_big_int 2
+    Big_int_Z.unit_big_int)
 
 (** val bv_wrap :
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_wrap n z =
-  Z.modulo z (bv_modulus n)
+  BinInt.Z.modulo z (bv_modulus n)
 
 (** val bv_swrap :
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_swrap n z =
-  Z.sub (bv_wrap n (Z.add z (bv_half_modulus n))) (bv_half_modulus n)
+  BinInt.Z.sub (bv_wrap n (BinInt.Z.add z (bv_half_modulus n)))
+    (bv_half_modulus n)
 
 type bv = { bv_unsigned : Big_int_Z.big_int }
 
@@ -47,32 +50,77 @@ let bv_0 _ =
 (** val bv_add : Big_int_Z.big_int -> bv -> bv -> bv **)
 
 let bv_add n x y =
-  coq_Z_to_bv n (Z.add x.bv_unsigned y.bv_unsigned)
+  coq_Z_to_bv n (BinInt.Z.add x.bv_unsigned y.bv_unsigned)
 
 (** val bv_sub : Big_int_Z.big_int -> bv -> bv -> bv **)
 
 let bv_sub n x y =
-  coq_Z_to_bv n (Z.sub x.bv_unsigned y.bv_unsigned)
+  coq_Z_to_bv n (BinInt.Z.sub x.bv_unsigned y.bv_unsigned)
+
+(** val bv_opp : Big_int_Z.big_int -> bv -> bv **)
+
+let bv_opp n x =
+  coq_Z_to_bv n (BinInt.Z.opp x.bv_unsigned)
+
+(** val bv_mul : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_mul n x y =
+  coq_Z_to_bv n (BinInt.Z.mul x.bv_unsigned y.bv_unsigned)
+
+(** val bv_divu : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_divu _ x y =
+  { bv_unsigned = (BinInt.Z.div x.bv_unsigned y.bv_unsigned) }
+
+(** val bv_modu : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_modu _ x y =
+  { bv_unsigned = (BinInt.Z.modulo x.bv_unsigned y.bv_unsigned) }
+
+(** val bv_quots : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_quots n x y =
+  coq_Z_to_bv n (BinInt.Z.quot (bv_signed n x) (bv_signed n y))
+
+(** val bv_rems : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_rems n x y =
+  coq_Z_to_bv n (BinInt.Z.rem (bv_signed n x) (bv_signed n y))
+
+(** val bv_shiftl : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_shiftl n x y =
+  coq_Z_to_bv n (BinInt.Z.shiftl x.bv_unsigned y.bv_unsigned)
+
+(** val bv_shiftr : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_shiftr _ x y =
+  { bv_unsigned = (BinInt.Z.shiftr x.bv_unsigned y.bv_unsigned) }
+
+(** val bv_ashiftr : Big_int_Z.big_int -> bv -> bv -> bv **)
+
+let bv_ashiftr n x y =
+  coq_Z_to_bv n (BinInt.Z.shiftr (bv_signed n x) y.bv_unsigned)
 
 (** val bv_or : Big_int_Z.big_int -> bv -> bv -> bv **)
 
 let bv_or _ x y =
-  { bv_unsigned = (Z.coq_lor x.bv_unsigned y.bv_unsigned) }
+  { bv_unsigned = (BinInt.Z.coq_lor x.bv_unsigned y.bv_unsigned) }
 
 (** val bv_and : Big_int_Z.big_int -> bv -> bv -> bv **)
 
 let bv_and _ x y =
-  { bv_unsigned = (Z.coq_land x.bv_unsigned y.bv_unsigned) }
+  { bv_unsigned = (BinInt.Z.coq_land x.bv_unsigned y.bv_unsigned) }
 
 (** val bv_xor : Big_int_Z.big_int -> bv -> bv -> bv **)
 
 let bv_xor _ x y =
-  { bv_unsigned = (Z.coq_lxor x.bv_unsigned y.bv_unsigned) }
+  { bv_unsigned = (BinInt.Z.coq_lxor x.bv_unsigned y.bv_unsigned) }
 
 (** val bv_not : Big_int_Z.big_int -> bv -> bv **)
 
 let bv_not n x =
-  coq_Z_to_bv n (Z.lnot x.bv_unsigned)
+  coq_Z_to_bv n (BinInt.Z.lnot x.bv_unsigned)
 
 (** val bv_zero_extend :
     Big_int_Z.big_int -> Big_int_Z.big_int -> bv -> bv **)
@@ -90,7 +138,7 @@ let bv_sign_extend n z b =
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> bv -> bv **)
 
 let bv_extract _ s l b =
-  coq_Z_to_bv l (Z.shiftr b.bv_unsigned (Z.of_N s))
+  coq_Z_to_bv l (BinInt.Z.shiftr b.bv_unsigned (BinInt.Z.of_N s))
 
 (** val bv_concat :
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int -> bv -> bv
@@ -98,24 +146,25 @@ let bv_extract _ s l b =
 
 let bv_concat n _ n2 b1 b2 =
   coq_Z_to_bv n
-    (Z.coq_lor (Z.shiftl b1.bv_unsigned (Z.of_N n2)) b2.bv_unsigned)
+    (BinInt.Z.coq_lor (BinInt.Z.shiftl b1.bv_unsigned (BinInt.Z.of_N n2))
+      b2.bv_unsigned)
 
 (** val bv_add_Z : Big_int_Z.big_int -> bv -> Big_int_Z.big_int -> bv **)
 
 let bv_add_Z n x y =
-  coq_Z_to_bv n (Z.add x.bv_unsigned y)
+  coq_Z_to_bv n (BinInt.Z.add x.bv_unsigned y)
 
 (** val bv_sub_Z : Big_int_Z.big_int -> bv -> Big_int_Z.big_int -> bv **)
 
 let bv_sub_Z n x y =
-  coq_Z_to_bv n (Z.sub x.bv_unsigned y)
+  coq_Z_to_bv n (BinInt.Z.sub x.bv_unsigned y)
 
 (** val bv_to_bits : Big_int_Z.big_int -> bv -> bool list **)
 
 let bv_to_bits n b =
   fmap (Obj.magic (fun _ _ -> List_monad.Coq_list.list_fmap)) (fun i ->
-    Z.testbit b.bv_unsigned i)
-    (Obj.magic Coq_list.seqZ Big_int_Z.zero_big_int (Z.of_N n))
+    BinInt.Z.testbit b.bv_unsigned i)
+    (Obj.magic Coq_list.seqZ Big_int_Z.zero_big_int (BinInt.Z.of_N n))
 
 type bvn = { bvn_n : Big_int_Z.big_int; bvn_val : bv }
 
