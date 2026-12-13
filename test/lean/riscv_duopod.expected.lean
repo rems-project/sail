@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -77,6 +84,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -95,7 +109,7 @@ open Register
 def __id (x : Int) : Int :=
   x
 
-/-- Type quantifiers: k_ex1003_ : Bool, k_ex1002_ : Bool -/
+/-- Type quantifiers: k_ex1001_ : Bool, k_ex1000_ : Bool -/
 def neq_bool (x : Bool) (y : Bool) : Bool :=
   (! (x == y))
 
@@ -116,9 +130,9 @@ def fdiv_int (n : Int) (m : Int) : Int :=
   if (((n <b 0) && (m >b 0)) : Bool)
   then ((Int.tdiv (n +i 1) m) -i 1)
   else
-    (if (((n >b 0) && (m <b 0)) : Bool)
-    then ((Int.tdiv (n -i 1) m) -i 1)
-    else (Int.tdiv n m))
+  (if (((n >b 0) && (m <b 0)) : Bool)
+  then ((Int.tdiv (n -i 1) m) -i 1)
+  else (Int.tdiv n m))
 
 /-- Type quantifiers: m : Int, n : Int -/
 def fmod_int (n : Int) (m : Int) : Int :=
@@ -197,7 +211,7 @@ def zeros (n : Nat) : (BitVec n) :=
   (BitVec.replicateBits 0#1 n)
 
 def rX (r : (BitVec 5)) : SailM (BitVec 64) := do
-  match r with
+  match (r : BitVec 5) with
   | 0b00000 => (pure (EXTZ (m := 64) 0x0#4))
   | _ => (pure (GetElem?.getElem! (← readReg Xs) (BitVec.toNatInt r)))
 
@@ -253,7 +267,7 @@ def execute (merge_var : ast) : SailM Unit := do
       throw Error.Exit)
 
 def decode (merge_var : (BitVec 32)) : (Option ast) :=
-  match_bv merge_var with
+  match_bv (merge_var : BitVec 32) with
   | [imm:12,rs1:5,000,rd:5,0010011] => (some (ITYPE (imm, rs1, rd, RISCV_ADDI)))
   | [imm:12,rs1:5,011,rd:5,0000011] => (some (LOAD (imm, rs1, rd)))
   | _ => none

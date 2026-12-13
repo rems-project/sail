@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -74,6 +81,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -112,9 +126,9 @@ def fdiv_int (n : Int) (m : Int) : Int :=
   if (((n <b 0) && (m >b 0)) : Bool)
   then ((Int.tdiv (n +i 1) m) -i 1)
   else
-    (if (((n >b 0) && (m <b 0)) : Bool)
-    then ((Int.tdiv (n -i 1) m) -i 1)
-    else (Int.tdiv n m))
+  (if (((n >b 0) && (m <b 0)) : Bool)
+  then ((Int.tdiv (n -i 1) m) -i 1)
+  else (Int.tdiv n m))
 
 /-- Type quantifiers: m : Int, n : Int -/
 def fmod_int (n : Int) (m : Int) : Int :=
@@ -195,8 +209,8 @@ def num_of_My_enum (arg_ : My_enum) : Int :=
   | .E2 => 1
 
 def undefined_My_struct (_ : Unit) : SailM My_struct := do
-  (pure { field1 := ← (undefined_int ())
-          field2 := ← (undefined_bitvector 1) })
+  (pure { field1 := ← (do (undefined_int ()))
+          field2 := ← (do (undefined_bitvector 1)) })
 
 def struct_field2 (s : My_struct) : (BitVec 1) :=
   s.field2
@@ -214,9 +228,10 @@ def mk_struct (i : Int) (b : (BitVec 1)) : My_struct :=
     field2 := b }
 
 def mk_struct_effectful (e : My_enum) (b : (BitVec 1)) : SailM My_struct := do
-  (pure { field1 := ← match e with
+  (pure { field1 := ← (do 
+            match e with
             | .E1 => readReg r
-            | .E2 => (pure 2)
+            | .E2 => (pure 2))
           field2 := b })
 
 def undef_struct (x : (BitVec 1)) : SailM My_struct := do

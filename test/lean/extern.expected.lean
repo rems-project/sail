@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -47,6 +54,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -83,9 +97,9 @@ def fdiv_int (n : Int) (m : Int) : Int :=
   if (((n <b 0) && (m >b 0)) : Bool)
   then ((Int.tdiv (n +i 1) m) -i 1)
   else
-    (if (((n >b 0) && (m <b 0)) : Bool)
-    then ((Int.tdiv (n -i 1) m) -i 1)
-    else (Int.tdiv n m))
+  (if (((n >b 0) && (m <b 0)) : Bool)
+  then ((Int.tdiv (n -i 1) m) -i 1)
+  else (Int.tdiv n m))
 
 /-- Type quantifiers: m : Int, n : Int -/
 def fmod_int (n : Int) (m : Int) : Int :=
@@ -215,7 +229,7 @@ def extern_sub (_ : Unit) : Int :=
   (5 -i (Neg.neg 4))
 
 def extern_sub_nat (_ : Unit) : Nat :=
-  (5 -i 4)
+  (Nat.sub 5 4)
 
 def extern_negate (_ : Unit) : Int :=
   (Neg.neg 5)
@@ -236,7 +250,7 @@ def extern__shl_int (_ : Unit) : Int :=
   (Int.shiftl 4 2)
 
 def extern__shr32 (_ : Unit) : Int :=
-  (Int.shiftl 30 1)
+  (Int.shiftr 30 1)
 
 def extern__shr_int (_ : Unit) : Int :=
   (Int.shiftr 8 2)

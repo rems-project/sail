@@ -41,7 +41,7 @@
       "bindings": {
         "lem": "integerMinus",
         "coq": "Z.sub",
-        "lean": "_lean_subi",
+        "lean": "Nat.sub",
         "_": "sub_nat"
       },
       "type": "(nat, nat) -> nat",
@@ -235,7 +235,7 @@
       "bindings": {
         "c": "shr_mach_int",
         "cpp": "shr_mach_int",
-        "lean": "Int.shiftl",
+        "lean": "Int.shiftr",
         "_": "shr_int"
       },
       "type": "forall 'n, 0 <= 'n <= 31. (int('n), int(1)) -> {'m, 0 <= 'm <= 15. int('m)}",
@@ -2472,7 +2472,7 @@
         "lem": "access_vec_dec",
         "coq": "access_vec_dec",
         "lean": "BitVec.access",
-        "_": "vector_access"
+        "_": "bitvector_access"
       },
       "type": "forall ('n : Int) ('m : Int), 0 <= 'm < 'n . (bits('n), int('m)) -> bit",
       "ocaml_type": "bits -> Z.t -> bits",
@@ -2496,7 +2496,7 @@
         "lem": "access_vec_inc",
         "coq": "access_vec_inc",
         "lean": "BitVec.accessBE",
-        "_": "vector_access_inc"
+        "_": "bitvector_access_inc"
       },
       "type": "forall ('n : Int) ('m : Int), 0 <= 'm < 'n . (bits('n), int('m)) -> bit",
       "ocaml_type": "bits -> Z.t -> bits",

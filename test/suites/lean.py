@@ -6,35 +6,62 @@ from sailtest import *
 
 _SUITE_DIR = os.path.join(TEST_DIR, "lean")
 _EXEC_DIR = os.path.join(_SUITE_DIR, "..", "exec")
+_EXTERNS_DIR = os.path.join(_SUITE_DIR, "..", "externs")
 
 skip_selftests = {
     "outcome_impl",  # custom outcome types (not expected to work)
     "outcome_impl_int",  # custom outcome types (not expected to work)
     "outcome_impl_bool",  # custom outcome types (not expected to work)
-    "union_variant_names",
     "real",
     "poly_outcome",
     "string_of_bits",
     "pointer_assign",
     "concurrency_interface",
-    "string_literal_type",
     "issue429",
-    "type_if_bits",
     "nexp_simp_euclidian",
-    "issue136",
-    "anf_as_pattern",
     "real_prop",
     "constructor247",
     "deep_poly_nest",
-    "config_abstract_bool",  # Register type unsupported in state.ml
     "newtype",
     "concurrency_interface_v2",
     "concurrency_interface_v2_var",
     "config_map_guard",
-    "let_assert",
-    "recursive_register",
+    "exists_tuple_order", # needs proper dependent pair
+    "exists_union_order", # needs proper dependent pair
 }
 
+skip_externs = {
+    # externs that we'll probably never need for the Lean backend
+    "__WakeupRequest",
+    "__SleepRequest",
+    # emulator built-ins
+    "__read_mem_exclusive_hash",
+    "__read_mem_hash",
+    "__read_mem_ifetch_hash",
+    "__write_mem_exclusive_hash",
+    "__write_mem_hash",
+    "read_mem_exclusive_hash",
+    "read_mem_hash",
+    "read_tag_hash",
+    "read_mem_ifetch_hash",
+    "write_mem_exclusive_hash",
+    "write_mem_hash",
+    "write_tag_hash",
+    # Intended for the C backend
+    "append_64",
+    # Monomorphisation (could do this for entertainment value, but shouldn't be necessary)
+    "bitvector_cast_in",
+    "bitvector_cast_out",
+    "string_of_bits_subrange",
+    # Don't currently support lib/elf.sail
+    "elf_entry",
+    "elf_tohost",
+    # Misc
+    "pow_real", # faking reals with floats doesn't quite provide enough accuracy for the comparisons
+    "print_real", # not worth implementing
+    "undefined_list", # we don't seem to allow undefined lists at the moment, so maybe don't bother?
+    "putchar", # Currently declared as pure, so we can't do anything useful
+}
 
 @suite("lean", _SUITE_DIR)
 class LeanTests(SailTest):
@@ -58,6 +85,15 @@ class LeanTests(SailTest):
             self._make_test(support_lib, runnable=True, skip_list=skip_selftests),
             testdir=_EXEC_DIR,
             skip_fn=self._make_skip_fn(skip_selftests),
+        )
+
+        self.banner("Testing lean target (sub-directory: externs)")
+        self.run_tests(
+            "exec (lean runnable)",
+            Batcher(_EXTERNS_DIR),
+            self._make_test(support_lib, runnable=True, skip_list=skip_externs),
+            testdir=_EXTERNS_DIR,
+            skip_fn=self._make_skip_fn(skip_externs),
         )
 
     def _get_support_lib(self):
@@ -90,7 +126,7 @@ class LeanTests(SailTest):
             extra_flags = (
                 [
                     "--splice",
-                    "rocq-print.splice",
+                    "../exec/rocq-print.splice",
                     "--strict-bitvector",
                     # Lean output includes type variables in comments, so we need this for consistent output
                     "--dsequential",
@@ -135,11 +171,12 @@ class LeanTests(SailTest):
                     else:
                         sys.exit(1)
             else:
-                status = step_with_status(
-                    f"diff {basename}/out/expected {basename}.expect", name=filename
-                )
-                if status != 0:
-                    sys.exit(1)
+                if os.path.exists(f"{basename}.expect"):
+                    status = step_with_status(
+                        f"diff {basename}/out/expected {basename}.expect", name=filename
+                    )
+                    if status != 0:
+                        sys.exit(1)
 
             if not args.keep_intermediate:
                 step(f"rm -rf {basename}")

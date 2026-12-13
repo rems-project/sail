@@ -18,6 +18,7 @@ elif [ "$1" = "lean" ]; then
 elif [ "$1" = "prover" ]; then
     test/suites/runner.py -s lem || returncode=1
     test/suites/runner.py -s smt || returncode=1
+    test/suites/runner.py -s exec.lem_mwords || returncode=1
 elif [ "$1" = "other" ]; then
     test/suites/runner.py -s lexing || returncode=1
     test/suites/runner.py -s pattern_completeness || returncode=1

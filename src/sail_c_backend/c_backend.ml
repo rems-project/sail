@@ -410,6 +410,26 @@ end) : CONFIG = struct
     in
     AE_aux (aexp, annot)
 
+  let is_fint64 v =
+    match cval_ctyp v with
+    | CT_fint 64 -> true
+    | CT_constant c -> Z.leq (min_int 64) c && Z.leq c (max_int 64)
+    | _ -> false
+
+  (* True if typ is a range that fits in a 64-bit signed integer. *)
+  let result_fits_int64 ctx typ =
+    (try ctyp_equal (convert_typ ctx typ) (CT_fint 64) with _ -> false)
+    ||
+    match destruct_range ctx.local_env typ with
+    | None -> false
+    | Some (_, _, n, m) -> (
+        match (nexp_simp n, nexp_simp m) with
+        | Nexp_aux (Nexp_constant n, _), Nexp_aux (Nexp_constant m, _) -> Z.leq (min_int 64) n && Z.leq m (max_int 64)
+        | n, m ->
+            prove __POS__ ctx.local_env (nc_lteq (nconstant (min_int 64)) n)
+            && prove __POS__ ctx.local_env (nc_lteq m (nconstant (max_int 64)))
+      )
+
   let analyze_primop' ctx id args typ =
     let no_change = AE_app (Sail_function id, args, typ) in
     let args = List.map (c_aval ctx) args in
@@ -478,7 +498,15 @@ end) : CONFIG = struct
         | CT_sbits 64 -> AE_val (AV_cval (V_call (Sslice 64, [vec; start; len]), typ))
         | _ -> no_change
       )
-    | "vector_access", [AV_cval (vec, _); AV_cval (n, _)] -> AE_val (AV_cval (V_call (Bvaccess, [vec; n]), typ))
+    | "vector_update_subrange", [AV_cval (vec, _); AV_cval (_, _); AV_cval (lo, _); AV_cval (slice, _)] -> (
+        (* The type checker makes sure the slice fits in the vector. *)
+        match (cval_ctyp vec, cval_ctyp lo, cval_ctyp slice) with
+        | (CT_fbits _ | CT_sbits _), (CT_fint 64 | CT_constant _), CT_fbits _
+          when ctyp_equal (convert_typ ctx typ) (cval_ctyp vec) ->
+            AE_val (AV_cval (V_call (Set_slice, [vec; lo; slice]), typ))
+        | _ -> no_change
+      )
+    | "bitvector_access", [AV_cval (vec, _); AV_cval (n, _)] -> AE_val (AV_cval (V_call (Bvaccess, [vec; n]), typ))
     | "vector_access", [v; AV_cval (n, _)] -> (
         match destruct_vector ctx.tc_env (aval_typ v) with
         | Some (_, elem_typ) -> (
@@ -488,22 +516,24 @@ end) : CONFIG = struct
           )
         | None -> no_change
       )
-    | (("add_int" | "sub_int") as f), [AV_cval (op1, _); AV_cval (op2, _)] -> (
+    | (("add_int" | "sub_int") as f), [AV_cval (op1, _); AV_cval (op2, _)] ->
         let f = if f = "add_int" then Iadd else Isub in
-        match destruct_range ctx.local_env typ with
-        | None -> no_change
-        | Some (_, _, n, m) -> (
-            match (nexp_simp n, nexp_simp m) with
-            | Nexp_aux (Nexp_constant n, _), Nexp_aux (Nexp_constant m, _)
-              when Z.leq (min_int 64) n && Z.leq m (max_int 64) ->
-                AE_val (AV_cval (V_call (f, [op1; op2]), typ))
-            | n, m
-              when prove __POS__ ctx.local_env (nc_lteq (nconstant (min_int 64)) n)
-                   && prove __POS__ ctx.local_env (nc_lteq m (nconstant (max_int 64))) ->
-                AE_val (AV_cval (V_call (f, [op1; op2]), typ))
-            | _ -> no_change
-          )
-      )
+        if result_fits_int64 ctx typ then AE_val (AV_cval (V_call (f, [op1; op2]), typ)) else no_change
+    (* Multiply and divide on machine integers when the result fits in 64 bits
+       and, for division, the divisor cannot be zero. For the remainder, the
+       divisor also cannot be -1, because INT64_MIN % -1 is undefined in C. *)
+    | (("mult_int" | "tdiv_int" | "tmod_int") as f), [AV_cval (op1, _); AV_cval (op2, typ2)]
+      when is_fint64 op1 && is_fint64 op2 && result_fits_int64 ctx typ ->
+        let divisor_not c =
+          match destruct_atom_nexp ctx.local_env typ2 with
+          | Some n -> prove __POS__ ctx.local_env (nc_neq n (nint c))
+          | None -> false
+        in
+        if f = "mult_int" then AE_val (AV_cval (V_call (Imul, [op1; op2]), typ))
+        else if f = "tdiv_int" && divisor_not 0 then AE_val (AV_cval (V_call (Itdiv, [op1; op2]), typ))
+        else if f = "tmod_int" && divisor_not 0 && divisor_not (-1) then
+          AE_val (AV_cval (V_call (Itmod, [op1; op2]), typ))
+        else no_change
     | "replicate_bits", [AV_cval (vec, vtyp); _] -> (
         match (destruct_vector ctx.tc_env typ, destruct_vector ctx.tc_env vtyp) with
         | Some (Nexp_aux (Nexp_constant n, _), _), Some (Nexp_aux (Nexp_constant m, _), _) when Z.leq n (Z.of_int 64) ->
@@ -599,24 +629,24 @@ let fix_early_stack_return ret ret_ctyp instrs =
   rewrite_return instrs
 
 let rec insert_heap_returns ctx ret_ctyps = function
-  | (CDEF_aux (CDEF_val (id, _, _, ret_ctyp, _), _) as cdef) :: cdefs ->
+  | (CDef_aux (CDef_val (id, _, _, ret_ctyp, _), _) as cdef) :: cdefs ->
       cdef :: insert_heap_returns ctx (Bindings.add id ret_ctyp ret_ctyps) cdefs
-  | CDEF_aux (CDEF_fundef (id, Return_plain, args, body), def_annot) :: cdefs -> (
+  | CDef_aux (CDef_fundef (id, Return_plain, args, body), def_annot) :: cdefs -> (
       let gs = ngensym () in
       match Bindings.find_opt id ret_ctyps with
       | None -> raise (Reporting.err_general (id_loc id) ("Cannot find return type for function " ^ string_of_id id))
       | Some ret_ctyp when not (is_stack_ctyp ctx ret_ctyp) ->
-          CDEF_aux (CDEF_fundef (id, Return_via gs, args, fix_early_heap_return gs body), def_annot)
+          CDef_aux (CDef_fundef (id, Return_via gs, args, fix_early_heap_return gs body), def_annot)
           :: insert_heap_returns ctx ret_ctyps cdefs
       | Some ret_ctyp ->
-          CDEF_aux
-            ( CDEF_fundef
+          CDef_aux
+            ( CDef_fundef
                 (id, Return_plain, args, fix_early_stack_return gs ret_ctyp (idecl (id_loc id) ret_ctyp gs :: body)),
               def_annot
             )
           :: insert_heap_returns ctx ret_ctyps cdefs
     )
-  | CDEF_aux (CDEF_fundef (id, _, _, _), _) :: _ ->
+  | CDef_aux (CDef_fundef (id, _, _, _), _) :: _ ->
       Reporting.unreachable (id_loc id) __POS__ "Found function with return already re-written in insert_heap_returns"
   | cdef :: cdefs -> cdef :: insert_heap_returns ctx ret_ctyps cdefs
   | [] -> []
@@ -634,8 +664,8 @@ let hoist_id () =
   name id
 
 let hoist_allocations recursive_functions = function
-  | CDEF_aux (CDEF_fundef (function_id, _, _, _), _) as cdef when IdSet.mem function_id recursive_functions -> [cdef]
-  | CDEF_aux (CDEF_fundef (function_id, heap_return, args, body), def_annot) ->
+  | CDef_aux (CDef_fundef (function_id, _, _, _), _) as cdef when IdSet.mem function_id recursive_functions -> [cdef]
+  | CDef_aux (CDef_fundef (function_id, heap_return, args, body), def_annot) ->
       let decls = ref [] in
       let cleanups = ref [] in
       let rec hoist = function
@@ -660,12 +690,12 @@ let hoist_allocations recursive_functions = function
         | [] -> []
       in
       let body = hoist body in
-      if !decls = [] then [CDEF_aux (CDEF_fundef (function_id, heap_return, args, body), def_annot)]
+      if !decls = [] then [CDef_aux (CDef_fundef (function_id, heap_return, args, body), def_annot)]
       else
         [
-          CDEF_aux (CDEF_startup (function_id, List.rev !decls), mk_def_annot (gen_loc def_annot.loc) ());
-          CDEF_aux (CDEF_fundef (function_id, heap_return, args, body), def_annot);
-          CDEF_aux (CDEF_finish (function_id, !cleanups), mk_def_annot (gen_loc def_annot.loc) ());
+          CDef_aux (CDef_startup (function_id, List.rev !decls), mk_def_annot (gen_loc def_annot.loc) ());
+          CDef_aux (CDef_fundef (function_id, heap_return, args, body), def_annot);
+          CDef_aux (CDef_finish (function_id, !cleanups), mk_def_annot (gen_loc def_annot.loc) ());
         ]
   | cdef -> [cdef]
 
@@ -738,8 +768,8 @@ let remove_alias =
     | [] -> []
   in
   function
-  | CDEF_aux (CDEF_fundef (function_id, heap_return, args, body), def_annot) ->
-      [CDEF_aux (CDEF_fundef (function_id, heap_return, args, opt body), def_annot)]
+  | CDef_aux (CDef_fundef (function_id, heap_return, args, body), def_annot) ->
+      [CDef_aux (CDef_fundef (function_id, heap_return, args, opt body), def_annot)]
   | cdef -> [cdef]
 
 (** This optimization looks for patterns of the form
@@ -873,7 +903,7 @@ module Combine_variables = struct
           )
         | _ -> DoChildren
 
-      method! vcdef = function CDEF_aux (CDEF_fundef _, _) -> DoChildren | _ -> SkipChildren
+      method! vcdef = function CDef_aux (CDef_fundef _, _) -> DoChildren | _ -> SkipChildren
     end
 end
 
@@ -1154,6 +1184,9 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
     | Igteq, [v1; v2] -> sprintf "(%s >= %s)" (sgen_cval v1) (sgen_cval v2)
     | Iadd, [v1; v2] -> sprintf "(%s + %s)" (sgen_cval v1) (sgen_cval v2)
     | Isub, [v1; v2] -> sprintf "(%s - %s)" (sgen_cval v1) (sgen_cval v2)
+    | Imul, [v1; v2] -> sprintf "(%s * %s)" (sgen_cval v1) (sgen_cval v2)
+    | Itdiv, [v1; v2] -> sprintf "(%s / %s)" (sgen_cval v1) (sgen_cval v2)
+    | Itmod, [v1; v2] -> sprintf "(%s %% %s)" (sgen_cval v1) (sgen_cval v2)
     | Unsigned 64, [vec] -> sprintf "((mach_int) %s)" (sgen_cval vec)
     | Signed 64, [vec] -> (
         match cval_ctyp vec with CT_fbits n -> sprintf "fast_signed(%s, %d)" (sgen_cval vec) n | _ -> assert false
@@ -1218,6 +1251,8 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
         | CT_fbits _, CT_fbits m ->
             sprintf "((%s & ~(%s << %s)) | (%s << %s))" (sgen_cval vec) (sgen_mask m) (sgen_cval start)
               (sgen_cval slice) (sgen_cval start)
+        | CT_sbits _, CT_fbits m ->
+            sprintf "sbits_set_slice(%s, %s, %s, %s)" (sgen_cval vec) (sgen_cval start) (sgen_mask m) (sgen_cval slice)
         | _ -> assert false
       )
     | Zero_extend n, [v] -> (
@@ -1452,8 +1487,8 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
               | cval :: _ -> sprintf "length_%s" (sgen_ctyp_name (cval_ctyp cval))
               | _ -> c_error "length function with bad arity."
             )
-          | "vector_access", CT_fbits 1 -> "bitvector_access"
-          | "vector_access_inc", CT_fbits 1 -> "bitvector_access_inc"
+          | "bitvector_access", CT_fbits 1 -> "bitvector_access"
+          | "bitvector_access_inc", CT_fbits 1 -> "bitvector_access_inc"
           | "vector_access", _ -> (
               match args with
               | cval :: _ -> sprintf "vector_access_%s" (sgen_ctyp_name (cval_ctyp cval))
@@ -2171,7 +2206,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let vector_length =
         c_function ~return:"static void"
           (ksprintf string "length_%s(sail_int *rop, %s op)" (sgen_id id) (sgen_id id))
-          [c_stmt "mpz_set_ui(*rop, (unsigned long int)(op.len))"]
+          [c_stmt "CONVERT_OF(sail_int, mach_int)(rop, (mach_int)(op.len))"]
       in
       generated := IdSet.add id !generated;
       [
@@ -2204,9 +2239,9 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
     | _ -> assert false
 
   (* Generate C code for a global register, constant (let), function definition, etc. *)
-  let codegen_def' ctx (CDEF_aux (aux, _)) =
+  let codegen_def' ctx (CDef_aux (aux, _)) =
     match aux with
-    | CDEF_register (id, ctyp, _) ->
+    | CDef_register (id, ctyp, _) ->
         let definition =
           VariableDefinition
             (string (Printf.sprintf "// register %s" (string_of_name id))
@@ -2224,7 +2259,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
               );
             definition;
           ]
-    | CDEF_val (id, _, arg_ctyps, ret_ctyp, _) ->
+    | CDef_val (id, _, arg_ctyps, ret_ctyp, _) ->
         if ctx_is_extern id ctx then []
         else if is_stack_ctyp ctx ret_ctyp then
           [
@@ -2244,7 +2279,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
                  )
               );
           ]
-    | CDEF_fundef (id, ret_arg, args, instrs) ->
+    | CDef_fundef (id, ret_arg, args, instrs) ->
         (* We can skip the Sail version of a function if we're going to call the
           externally defined version anyway. *)
         if ctx_is_extern id ctx then []
@@ -2300,8 +2335,8 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
               );
           ]
         )
-    | CDEF_type ctype_def -> codegen_type_def ctx ctype_def
-    | CDEF_startup (id, instrs) ->
+    | CDef_type ctype_def -> codegen_type_def ctx ctype_def
+    | CDef_startup (id, instrs) ->
         let startup_header =
           string (Printf.sprintf "void %sstartup_%s(void)" (class_impl_prefix ()) (sgen_function_id id))
         in
@@ -2314,7 +2349,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
         let startup_decl = string (Printf.sprintf "void startup_%s(void);" (sgen_function_id id)) in
         if Config.cpp then [FunctionDefinition startup_impl; FunctionDeclaration startup_decl]
         else [FunctionDefinition startup_impl]
-    | CDEF_finish (id, instrs) ->
+    | CDef_finish (id, instrs) ->
         let finish_header =
           string (Printf.sprintf "void %sfinish_%s(void)" (class_impl_prefix ()) (sgen_function_id id))
         in
@@ -2327,7 +2362,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
         let finish_decl = string (Printf.sprintf "void finish_%s(void);" (sgen_function_id id)) in
         if Config.cpp then [FunctionDefinition finish_impl; FunctionDeclaration finish_decl]
         else [FunctionDefinition finish_impl]
-    | CDEF_let (number, bindings, instrs) ->
+    | CDef_let (number, bindings, instrs) ->
         let setup = List.concat (List.map (fun (id, ctyp) -> [idecl (id_loc id) ctyp (name id)]) bindings) in
         let cleanup = List.concat (List.map (fun (id, ctyp) -> [iclear ~loc:(id_loc id) ctyp (name id)]) bindings) in
         let variable_defs =
@@ -2356,7 +2391,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
         in
 
         [VariableDefinition variable_defs; FunctionDeclaration function_decls; FunctionDefinition impl]
-    | CDEF_pragma _ -> []
+    | CDef_pragma _ -> []
 
   (** As we generate C we need to generate specialized version of tuple, list, and vector type. These must be generated
       in the correct order. The ctyp_dependencies function generates a list of c_gen_typs in the order they must be
@@ -2429,18 +2464,18 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       List.concat (List.map (codegen_ctg ctx) deps) @ codegen_def' ctx def
     )
 
-  let is_cdef_startup = function CDEF_aux (CDEF_startup _, _) -> true | _ -> false
+  let is_cdef_startup = function CDef_aux (CDef_startup _, _) -> true | _ -> false
 
   let sgen_startup = function
-    | CDEF_aux (CDEF_startup (id, _), _) -> Printf.sprintf "  startup_%s();" (sgen_function_id id)
+    | CDef_aux (CDef_startup (id, _), _) -> Printf.sprintf "  startup_%s();" (sgen_function_id id)
     | _ -> assert false
 
   let sgen_instr id ctx instr = Document.to_string (codegen_instr id ctx instr)
 
-  let is_cdef_finish = function CDEF_aux (CDEF_startup _, _) -> true | _ -> false
+  let is_cdef_finish = function CDef_aux (CDef_startup _, _) -> true | _ -> false
 
   let sgen_finish = function
-    | CDEF_aux (CDEF_startup (id, _), _) -> Printf.sprintf "  finish_%s();" (sgen_function_id id)
+    | CDef_aux (CDef_startup (id, _), _) -> Printf.sprintf "  finish_%s();" (sgen_function_id id)
     | _ -> assert false
 
   let get_recursive_functions cdefs =
@@ -2461,7 +2496,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
     Jibc.compile_ast ctx ast
 
   let rec c_ast_registers ~early = function
-    | CDEF_aux (CDEF_register (id, ctyp, instrs), def_annot) :: ast
+    | CDef_aux (CDef_register (id, ctyp, instrs), def_annot) :: ast
       when early = Option.is_some (get_def_attribute "early_init" def_annot) ->
         (id, ctyp, instrs) :: c_ast_registers ~early ast
     | _ :: ast -> c_ast_registers ~early ast
@@ -2470,7 +2505,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
   let get_unit_tests cdefs =
     List.fold_left
       (fun ids -> function
-        | CDEF_aux (CDEF_val (id, _, _, _, _), def_annot) when Option.is_some (get_def_attribute "test" def_annot) ->
+        | CDef_aux (CDef_val (id, _, _, _, _), def_annot) when Option.is_some (get_def_attribute "test" def_annot) ->
             IdSet.add id ids
         | _ -> ids
         )
@@ -2776,12 +2811,12 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let actual_main =
         let extra_pre =
           List.filter_map
-            (function CDEF_aux (CDEF_pragma ("c_in_main", arg), _) -> Some ("  " ^ arg) | _ -> None)
+            (function CDef_aux (CDef_pragma ("c_in_main", arg), _) -> Some ("  " ^ arg) | _ -> None)
             cdefs
         in
         let extra_post =
           List.filter_map
-            (function CDEF_aux (CDEF_pragma ("c_in_main_post", arg), _) -> Some ("  " ^ arg) | _ -> None)
+            (function CDef_aux (CDef_pragma ("c_in_main_post", arg), _) -> Some ("  " ^ arg) | _ -> None)
             cdefs
         in
         separate hardline

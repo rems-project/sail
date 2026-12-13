@@ -94,10 +94,10 @@ let opt_lean_lib_rev : string option ref = ref None
 let opt_enable_matchbv : bool ref = ref false
 let opt_disable_matchbv : bool ref = ref true
 
-let lean_version : string = "lean4:v4.29.0"
+let lean_version : string = "lean4:v4.34.1"
 let mathlib_version : string = "v4.29.0"
 let lib_default_git : string = "https://github.com/rems-project/lean-sail"
-let lib_default_rev : string = "v7"
+let lib_default_rev : string = "v10"
 
 let lean_options =
   [
@@ -158,15 +158,15 @@ let lean_options =
       Arg.Unit (fun () -> opt_lean_executable := true),
       "generate an executable if there is a main function in the Sail program"
     );
-    ( Flag.create ~prefix:["lean"] "lib-path",
+    ( Flag.create ~prefix:["lean"] ~arg:"path" "lib-path",
       Arg.String (fun p -> opt_lean_lib_path := Some p),
       "(local) path of the Lean support library, for development"
     );
-    ( Flag.create ~prefix:["lean"] "lib-repo",
+    ( Flag.create ~prefix:["lean"] ~arg:"url" "lib-repo",
       Arg.String (fun r -> opt_lean_lib_git := Some r),
       "url of the git repository of the Lean support library"
     );
-    ( Flag.create ~prefix:["lean"] "lib-rev",
+    ( Flag.create ~prefix:["lean"] ~arg:"revision" "lib-rev",
       Arg.String (fun r -> opt_lean_lib_rev := Some r),
       "revision of the Lean support library"
     );
@@ -179,6 +179,7 @@ let lean_rewrites =
     ("move_termination_measures", []);
     ("instantiate_outcomes", [String_arg "lean"; Bool_arg true]);
     ("realize_mappings", []);
+    ("rewrite_if_eq", [IdSet_arg Pretty_print_lean.non_beq_types]);
     ("remove_vector_subrange_pats", []);
     ("remove_duplicate_valspecs", []);
     ("toplevel_string_append", []);
@@ -194,6 +195,8 @@ let lean_rewrites =
     ("remove_mixed_bitvector_literal_pats", [If_flag opt_disable_matchbv]);
     ("remove_vector_concat", [If_flag opt_disable_matchbv]);
     ("remove_bitvector_pats", [If_flag opt_disable_matchbv]);
+    (* Current Lean constructor limit *)
+    ("split_datatype_constructors", [Int_arg 243]);
     ("recheck_defs", []);
     (* ("remove_numeral_pats", []); *)
     (* ("pattern_literals", [Literal_arg "lem"]); *)
@@ -211,6 +214,7 @@ let lean_rewrites =
     (* ("remove_assert", rewrite_ast_remove_assert); *)
     ("top_sort_defs", []);
     ("add_register_init_function", []);
+    ("attach_effects", []);
     ("const_prop_mutrec", [String_arg "lean"]);
     ("exp_lift_assign", []);
     ("early_return", []);
@@ -228,7 +232,7 @@ let lean_rewrites =
     ("attach_effects", []);
     ("remove_blocks", []);
     ("attach_effects", []);
-    (* ("letbind_effects", []); *)
+    ("lift_out_var_updates", []);
     ("remove_e_assign", []);
     (* ^^^^ replace loops by dummy function calls *)
     ("attach_effects", []);
@@ -259,6 +263,9 @@ let file_to_module (filename : string) =
 
 let interface_module interface_v = if interface_v = 1 then "ConcurrencyInterfaceV1" else "ArchSem"
 
+(* NB: once we don't need the legacy do-elaborator there's a workaround in the pretty-printer we
+   can remove. *)
+
 let file_prelude version namespace =
   let non_computable = if !opt_lean_noncomputable then "noncomputable section\n" else "" in
   Printf.sprintf
@@ -266,6 +273,13 @@ let file_prelude version namespace =
 set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
+
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
 
 open Sail
 open Sail.%s
@@ -439,7 +453,8 @@ let output (out_name : string) symbols env effect_info ({ defs; _ } as ast : Lib
           import_sets
       in
 
-      (import_files, Util.butlast import_refs, Util.last import_refs)
+      (* Import everything in the main file, rather than just the last Sail file's dependencies *)
+      (import_files, Util.butlast import_refs, Util.butlast import_files (*Util.last import_refs*))
     )
   in
   let ctx = start_lean_output interface_v out_name files import_sets main_import_set default_sail_dir in

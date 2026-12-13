@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -58,6 +65,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -75,11 +89,11 @@ def __id (x : Int) : Int :=
   x
 
 def undefined_rectangle (_ : Unit) : SailM rectangle := do
-  (pure { width := ← (undefined_int ())
-          height := ← (undefined_int ()) })
+  (pure { width := ← (do (undefined_int ()))
+          height := ← (do (undefined_int ())) })
 
 def undefined_circle (_ : Unit) : SailM circle := do
-  (pure { radius := ← (undefined_int ()) })
+  (pure { radius := ← (do (undefined_int ())) })
 
 /-- Type quantifiers: k_a : Type -/
 def is_none (opt : (my_option k_a)) : Bool :=

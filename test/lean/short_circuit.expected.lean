@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -57,6 +64,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -94,9 +108,9 @@ def fdiv_int (n : Int) (m : Int) : Int :=
   if (((n <b 0) && (m >b 0)) : Bool)
   then ((Int.tdiv (n +i 1) m) -i 1)
   else
-    (if (((n >b 0) && (m <b 0)) : Bool)
-    then ((Int.tdiv (n -i 1) m) -i 1)
-    else (Int.tdiv n m))
+  (if (((n >b 0) && (m <b 0)) : Bool)
+  then ((Int.tdiv (n -i 1) m) -i 1)
+  else (Int.tdiv n m))
 
 /-- Type quantifiers: m : Int, n : Int -/
 def fmod_int (n : Int) (m : Int) : Int :=
@@ -184,32 +198,32 @@ def effectful_lhs (b : Bool) : SailM Bool := do
 
 /-- Type quantifiers: k_ex1683_ : Bool -/
 def and_effect (b : Bool) : SailM Bool := do
-  (pure b) <&&> (do
-    (boom ()))
+  ((pure b) <&&> (do
+    (boom ())))
 
 /-- Type quantifiers: k_ex1684_ : Bool -/
 def or_effect (b : Bool) : SailM Bool := do
-  (pure b) <||> (do
-    (bump ()))
+  ((pure b) <||> (do
+    (bump ())))
 
 /-- Type quantifiers: k_ex1686_ : Bool, k_ex1685_ : Bool -/
 def chain_and (a : Bool) (b : Bool) : SailM Bool := do
-  (pure a) <&&> (do
-    (pure b) <&&> (do
-      (boom ())))
+  ((pure a) <&&> (do
+    ((pure b) <&&> (do
+      (boom ())))))
 
 /-- Type quantifiers: k_ex1688_ : Bool, k_ex1687_ : Bool -/
 def chain_or (a : Bool) (b : Bool) : SailM Bool := do
-  (pure a) <||> (do
-    (bump ()) <||> (do
-      (boom ())))
+  ((pure a) <||> (do
+    ((bump ()) <||> (do
+      (boom ())))))
 
 /-- Type quantifiers: k_ex1690_ : Bool, k_ex1689_ : Bool -/
 def mixed (a : Bool) (b : Bool) : SailM Bool := do
-  (pure a) <&&> (do
-    (boom ())) <||> (do
-    (pure b) <&&> (do
-      (bump ())))
+  (((pure a) <&&> (do
+    (boom ()))) <||> (do
+    ((pure b) <&&> (do
+      (bump ())))))
 
 /-- Type quantifiers: k_ex1691_ : Bool -/
 def in_condition (b : Bool) : SailM Int := do
@@ -217,16 +231,16 @@ def in_condition (b : Bool) : SailM Int := do
        (boom ())))) : Bool)
   then (pure 1)
   else
-    (do
-      if ((←((pure b) <||> (do
-           (bump ())))) : Bool)
-      then (pure 2)
-      else (pure 3))
+  (do
+  if ((←((pure b) <||> (do
+       (bump ())))) : Bool)
+  then (pure 2)
+  else (pure 3))
 
 /-- Type quantifiers: k_ex1692_ : Bool -/
 def in_let (b : Bool) : SailM Bool := do
-  let x ← do (pure b) <&&> (do (bump ()))
-  let y ← do (pure x) <||> (do (boom ()))
+  let x ← do ((pure b) <&&> (do (bump ())))
+  let y ← do ((pure x) <||> (do (boom ())))
   (pure (x && y))
 
 /-- Type quantifiers: k_ex1693_ : Bool -/

@@ -266,7 +266,7 @@ let never_fold_ids ast =
   List.fold_left
     (fun ids def ->
       match def with
-      | DEF_aux (DEF_val vs, def_annot) -> (
+      | Def_aux (Def_val vs, def_annot) -> (
           let id = id_of_val_spec vs in
           match get_def_attribute "never_fold" def_annot with Some _ -> IdSet.add id ids | None -> ids
         )
@@ -299,7 +299,7 @@ let const_props target env ast =
   fun ref_vars ->
     let constants =
       let add m = function
-        | DEF_aux (DEF_let (P_aux ((P_id id | P_typ (_, P_aux (P_id id, _))), _), exp), _)
+        | Def_aux (Def_let (P_aux ((P_id id | P_typ (_, P_aux (P_id id, _))), _), exp), _)
           when Constant_fold.is_constant exp ->
             Bindings.add id exp m
         | _ -> m
@@ -643,7 +643,7 @@ let const_props target env ast =
     and can_match_with_env l env (E_aux (e, (_l, annot)) as exp0) cases (substs, ksubsts) assigns =
       let rec check_exp_pat (E_aux (e, (l, annot)) as exp) (P_aux (p, (l', p_annot)) as pat) =
         match (e, p) with
-        | _, P_wild -> DoesMatch ([], [])
+        | _, P_wild -> if effectful (Type_check.effect_of_annot annot) then GiveUp else DoesMatch ([], [])
         | _, P_typ (typ, p') -> (
             match (typ_has_existential typ, check_exp_pat exp p') with
             | false, DoesMatch ([(id, v)], ns) -> DoesMatch ([(id, E_aux (E_typ (typ, v), (l', p_annot)))], ns)

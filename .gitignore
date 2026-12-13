@@ -68,6 +68,7 @@ lib/hol/sail-heap
 /src/jib.lem
 /src/jib.ml
 /src/manifest.ml
+/src/rocq/doc
 
 /test/suites/__pycache__/
 /test/typecheck/rtpass*/
@@ -153,3 +154,5 @@ lib/hol/sail-heap
 /x86/x86_embed_sequential.lem
 /x86/x86_embed_types.lem
 /x86/x86_toFromInterp.lem
+
+_opam/

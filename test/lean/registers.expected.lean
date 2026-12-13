@@ -6,6 +6,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -76,6 +83,13 @@ set_option maxRecDepth 1_000_000
 set_option linter.unusedVariables false
 set_option match.ignoreUnusedAlts true
 
+-- https://github.com/leanprover/lean4/issues/13858
+-- https://github.com/leanprover/lean4/issues/15685
+set_option backward.do.legacy true
+
+-- https://github.com/leanprover/lean4/issues/15661
+set_option cleanup.letToHave false
+
 open Sail
 open Sail.ConcurrencyInterfaceV1
 
@@ -113,9 +127,9 @@ def fdiv_int (n : Int) (m : Int) : Int :=
   if (((n <b 0) && (m >b 0)) : Bool)
   then ((Int.tdiv (n +i 1) m) -i 1)
   else
-    (if (((n >b 0) && (m <b 0)) : Bool)
-    then ((Int.tdiv (n -i 1) m) -i 1)
-    else (Int.tdiv n m))
+  (if (((n >b 0) && (m <b 0)) : Bool)
+  then ((Int.tdiv (n -i 1) m) -i 1)
+  else (Int.tdiv n m))
 
 /-- Type quantifiers: m : Int, n : Int -/
 def fmod_int (n : Int) (m : Int) : Int :=
@@ -186,18 +200,20 @@ def test (_ : Unit) : SailM Int := do
   readReg INT
 
 def undefined_My_struct (_ : Unit) : SailM My_struct := do
-  (pure { field1 := ← (undefined_int ())
-          field2 := ← (undefined_bitvector 1) })
+  (pure { field1 := ← (do (undefined_int ()))
+          field2 := ← (do (undefined_bitvector 1)) })
 
 /-- Type quantifiers: k_ex1147_ : Bool -/
 def test_reg_if_struct (x : My_struct) (b : Bool) : SailM My_struct := do
   let y ← do
-    (pure { x with field1 := ← if (b : Bool)
-        then readReg INT
-        else (pure 3) })
-  (pure { y with field1 := ← if ((← readReg BOOL) : Bool)
-      then readReg INT
-      else (pure 3) })
+    (pure { x with field1 := ← (do 
+                     if (b : Bool)
+                     then readReg INT
+                     else (pure 3)) })
+  (pure { y with field1 := ← (do 
+                   if ((← readReg BOOL) : Bool)
+                   then readReg INT
+                   else (pure 3)) })
 
 def initialize_registers (_ : Unit) : SailM Unit := do
   writeReg R0 (← (undefined_bitvector 64))

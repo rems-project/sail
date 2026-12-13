@@ -514,6 +514,8 @@ module Make (Config : CONFIG) = struct
 
   let sv_signed x = string "signed'" ^^ parens x
 
+  let sv_unsigned x = string "unsigned'" ^^ parens x
+
   (* Print the value of a bitvector as hexadecimal digits, dropping any
      leading zeros. Only used when the width is a multiple of four. *)
   let hex_bitvector value =
@@ -587,13 +589,13 @@ module Make (Config : CONFIG) = struct
     | Fn ("bvsge", [x; y]) -> opt_parens (separate space [sv_signed (pp_smt x); string ">="; sv_signed (pp_smt y)])
     | Fn ("bvshl", [x; y]) -> opt_parens (separate space [pp_smt_parens x; string "<<"; sv_signed (pp_smt y)])
     | Fn ("bvlshr", [x; y]) -> opt_parens (separate space [pp_smt_parens x; string ">>"; sv_signed (pp_smt y)])
-    | Fn ("bvashr", [x; y]) -> opt_parens (separate space [pp_smt_parens x; string ">>>"; sv_signed (pp_smt y)])
+    | Fn ("bvashr", [x; y]) -> sv_unsigned (separate space [sv_signed (pp_smt x); string ">>>"; sv_signed (pp_smt y)])
     (* SV LRM: The integer division shall truncate any fractional part toward zero
        SMTLIB bvsdiv: Truncation is towards zero (could not find official reference, but z3 and cvc5 are consistent). *)
-    | Fn ("bvsdiv", [x; y]) -> opt_parens (separate space [sv_signed (pp_smt x); string "/"; sv_signed (pp_smt y)])
+    | Fn ("bvsdiv", [x; y]) -> sv_unsigned (separate space [sv_signed (pp_smt x); string "/"; sv_signed (pp_smt y)])
     (* SV LRM: The result of a modulus operation shall take the sign of the first operand (dividend).
        SMTLIB bvsrem: Sign follows dividend *)
-    | Fn ("bvsrem", [x; y]) -> opt_parens (separate space [sv_signed (pp_smt x); string "%"; sv_signed (pp_smt y)])
+    | Fn ("bvsrem", [x; y]) -> sv_unsigned (separate space [sv_signed (pp_smt x); string "%"; sv_signed (pp_smt y)])
     | Fn ("select", [x; i]) -> pp_smt_parens x ^^ lbracket ^^ pp_smt i ^^ rbracket
     | Fn ("contents", [Var v]) -> pp_name v ^^ dot ^^ string "sb_bits"
     | Fn ("contents", [x]) -> string "sail_bits_value" ^^ parens (pp_smt x)
@@ -2189,7 +2191,7 @@ module Make (Config : CONFIG) = struct
     List.fold_left
       (fun rmap cdef ->
         match cdef with
-        | CDEF_aux (CDEF_register (id, ctyp, _), _) ->
+        | CDef_aux (CDef_register (id, ctyp, _), _) ->
             CTMap.update ctyp (function Some ids -> Some (id :: ids) | None -> Some [id]) rmap
         | _ -> rmap
       )
@@ -2302,9 +2304,9 @@ module Make (Config : CONFIG) = struct
 
   let empty_cdef_doc = { outside_module = empty; inside_module_prefix = empty; inside_module = empty }
 
-  let svir_cdef spec_info ctx fn_ctyps (CDEF_aux (aux, def_annot)) =
+  let svir_cdef spec_info ctx fn_ctyps (CDef_aux (aux, def_annot)) =
     match aux with
-    | CDEF_val (f, _, param_ctyps, ret_ctyp, ext_name) ->
+    | CDef_val (f, _, param_ctyps, ret_ctyp, ext_name) ->
         let attr, (module FunctionAttr) = get_sv_def_attribute "sv_function" def_annot in
         if Option.is_some attr then
           let module Attr = AttributeParser (FunctionAttr) in
@@ -2335,7 +2337,7 @@ module Make (Config : CONFIG) = struct
               in
               ([dpi_import], Bindings.add f (def_annot, param_ctyps, ret_ctyp) fn_ctyps)
         else ([], Bindings.add f (def_annot, param_ctyps, ret_ctyp) fn_ctyps)
-    | CDEF_fundef (f, _, params, body) ->
+    | CDef_fundef (f, _, params, body) ->
         let debug_attr = get_def_attribute "jib_debug" def_annot in
         if List.mem (string_of_id f) Config.ignore then ([], fn_ctyps)
         else (
@@ -2361,8 +2363,8 @@ module Make (Config : CONFIG) = struct
               )
           | None -> Reporting.unreachable (id_loc f) __POS__ ("No function type found for " ^ string_of_id f)
         )
-    | CDEF_type type_def -> ([SVD_aux (SVD_type type_def, def_annot.loc)], fn_ctyps)
-    | CDEF_let (n, bindings, setup) ->
+    | CDef_type type_def -> ([SVD_aux (SVD_type type_def, def_annot.loc)], fn_ctyps)
+    | CDef_let (n, bindings, setup) ->
         let setup =
           Jib_optimize.(
             setup |> remove_undefined |> remove_functions_to_references |> flatten_instrs |> remove_dead_code
@@ -2380,7 +2382,7 @@ module Make (Config : CONFIG) = struct
           @ [SVD_aux (SVD_module setup_module, def_annot.loc)],
           fn_ctyps
         )
-    | CDEF_register (id, ctyp, setup) -> (
+    | CDef_register (id, ctyp, setup) -> (
         match setup with
         | [] -> ([], fn_ctyps)
         | _ ->
@@ -2400,9 +2402,9 @@ module Make (Config : CONFIG) = struct
       )
     | _ -> ([], fn_ctyps)
 
-  let sv_cdef spec_info ctx fn_ctyps setup_calls (CDEF_aux (aux, _)) =
+  let sv_cdef spec_info ctx fn_ctyps setup_calls (CDef_aux (aux, _)) =
     match aux with
-    | CDEF_register (id, ctyp, setup) ->
+    | CDef_register (id, ctyp, setup) ->
         let binding_doc = wrap_type ctyp (pp_name id) ^^ semi ^^ twice hardline in
         let name = sprintf "sail_setup_reg_%s" (pp_name_string id) in
         ( {
@@ -2413,11 +2415,11 @@ module Make (Config : CONFIG) = struct
           fn_ctyps,
           name :: setup_calls
         )
-    | CDEF_type td ->
+    | CDef_type td ->
         ({ empty_cdef_doc with outside_module = pp_type_def ctx td ^^ twice hardline }, fn_ctyps, setup_calls)
-    | CDEF_val (f, _, param_ctyps, ret_ctyp, _) ->
+    | CDef_val (f, _, param_ctyps, ret_ctyp, _) ->
         (empty_cdef_doc, Bindings.add f (param_ctyps, ret_ctyp) fn_ctyps, setup_calls)
-    | CDEF_fundef (f, _, params, body) ->
+    | CDef_fundef (f, _, params, body) ->
         if List.mem (string_of_id f) Config.ignore then (empty_cdef_doc, fn_ctyps, setup_calls)
         else (
           let body =
@@ -2438,7 +2440,7 @@ module Make (Config : CONFIG) = struct
               )
           | None -> Reporting.unreachable (id_loc f) __POS__ ("No function type found for " ^ string_of_id f)
         )
-    | CDEF_let (n, bindings, setup) ->
+    | CDef_let (n, bindings, setup) ->
         let bindings_doc =
           separate_map (semi ^^ hardline) (fun (id, ctyp) -> wrap_type ctyp (pp_id id)) bindings
           ^^ semi ^^ twice hardline
@@ -2452,7 +2454,7 @@ module Make (Config : CONFIG) = struct
 
   let main_args main fn_ctyps =
     match main with
-    | Some (CDEF_aux (CDEF_fundef (f, _, params, body), _)) -> (
+    | Some (CDef_aux (CDef_fundef (f, _, params, body), _)) -> (
         match Bindings.find_opt f fn_ctyps with
         | Some (param_ctyps, ret_ctyp) -> (
             let main_args =

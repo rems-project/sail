@@ -215,20 +215,20 @@ let rewrite_ast_nexp_ids, _rewrite_typ_nexp_ids =
   in
 
   let rewrite_def env rewriters = function
-    | DEF_aux (DEF_val (VS_aux (VS_val_spec (typschm, id, exts), a)), def_annot) ->
+    | Def_aux (Def_val (VS_aux (VS_val_spec (typschm, id, exts), a)), def_annot) ->
         let typschm = rewrite_typschm env typschm in
         let a = rewrite_annot a in
-        DEF_aux (DEF_val (VS_aux (VS_val_spec (typschm, id, exts), a)), def_annot)
-    | DEF_aux (DEF_type (TD_aux (TD_abbrev (id, typq, typ_arg), a)), def_annot) ->
-        DEF_aux (DEF_type (TD_aux (TD_abbrev (id, typq, rewrite_typ_arg env typ_arg), a)), def_annot)
-    | DEF_aux (DEF_type (TD_aux (TD_record (id, typq, fields, b), a)), def_annot) ->
+        Def_aux (Def_val (VS_aux (VS_val_spec (typschm, id, exts), a)), def_annot)
+    | Def_aux (Def_type (TD_aux (TD_abbrev (id, typq, typ_arg), a)), def_annot) ->
+        Def_aux (Def_type (TD_aux (TD_abbrev (id, typq, rewrite_typ_arg env typ_arg), a)), def_annot)
+    | Def_aux (Def_type (TD_aux (TD_record (id, typq, fields), a)), def_annot) ->
         let fields' = List.map (fun ((id, t), def_annot) -> ((id, rewrite_typ env t), def_annot)) fields in
-        DEF_aux (DEF_type (TD_aux (TD_record (id, typq, fields', b), a)), def_annot)
-    | DEF_aux (DEF_type (TD_aux (TD_variant (id, typq, constrs, b), a)), def_annot) ->
+        Def_aux (Def_type (TD_aux (TD_record (id, typq, fields'), a)), def_annot)
+    | Def_aux (Def_type (TD_aux (TD_variant (id, typq, constrs, is_newtype), a)), def_annot) ->
         let constrs' =
           List.map (fun (Tu_aux (Tu_ty_id (t, id), l)) -> Tu_aux (Tu_ty_id (rewrite_typ env t, id), l)) constrs
         in
-        DEF_aux (DEF_type (TD_aux (TD_variant (id, typq, constrs', b), a)), def_annot)
+        Def_aux (Def_type (TD_aux (TD_variant (id, typq, constrs', is_newtype), a)), def_annot)
     | d -> Rewriter.rewrite_def rewriters d
   in
 
@@ -676,14 +676,14 @@ let rewrite_ast_remove_vector_concat env ast =
   let rewrite_def d =
     let d = rewriters.rewrite_def rewriters d in
     match d with
-    | DEF_aux (DEF_let (pat, exp), def_annot) ->
+    | Def_aux (Def_let (pat, exp), def_annot) ->
         let pat, letbinds, _ = remove_vector_concat_pat pat in
         let defvals =
           List.map
-            (fun (pat, exp) -> DEF_aux (DEF_let (pat, exp), mk_def_annot (gen_loc def_annot.loc) def_annot.env))
+            (fun (pat, exp) -> Def_aux (Def_let (pat, exp), mk_def_annot (gen_loc def_annot.loc) def_annot.env))
             letbinds
         in
-        [DEF_aux (DEF_let (pat, exp), def_annot)] @ defvals
+        [Def_aux (Def_let (pat, exp), def_annot)] @ defvals
     | d -> [d]
   in
   { ast with defs = List.flatten (List.map rewrite_def ast.defs) }
@@ -868,6 +868,9 @@ let rec disjoint_pat env (P_aux (p1, annot1) as pat1) (P_aux (p2, annot2) as pat
   | P_app (id1, args1), P_app (id2, args2) -> Id.compare id1 id2 <> 0 || List.exists2 (disjoint_pat env) args1 args2
   | P_vector pats1, P_vector pats2 | P_tuple pats1, P_tuple pats2 | P_list pats1, P_list pats2 ->
       List.length pats1 <> List.length pats2 || List.exists2 (disjoint_pat env) pats1 pats2
+  | P_cons _, P_list [] | P_list [], P_cons _ -> true
+  | P_cons (h1, t1), P_list (h2 :: t2) -> disjoint_pat env h1 h2 || disjoint_pat env t1 (P_aux (P_list t2, annot2))
+  | P_list (h1 :: t1), P_cons (h2, t2) -> disjoint_pat env h1 h2 || disjoint_pat env (P_aux (P_list t1, annot1)) t2
   | _ -> false
 
 let equiv_pats pat1 pat2 =
@@ -906,8 +909,11 @@ let rec pat_to_exp env (P_aux (pat, (l, annot)) as p_aux) =
       let concat_vectors vec1 vec2 = E_aux (E_vector_append (vec1, vec2), (l, empty_uannot)) in
       check_exp env (List.fold_right concat_vectors (List.map (fun p -> strip_exp (pat_to_exp p)) pats) empty_vec) typ
   | P_tuple pats -> rewrap (E_tuple (List.map pat_to_exp pats))
+  (* The type checker needs to know the element type for the empty list*)
+  | P_list [] -> add_e_typ env (typ_of_annot (l, annot)) (rewrap (E_list []))
   | P_list pats -> rewrap (E_list (List.map pat_to_exp pats))
-  | P_cons (p, ps) -> rewrap (E_cons (pat_to_exp p, pat_to_exp ps))
+  (* The type checker doesn't currently infer types for cons *)
+  | P_cons (p, ps) -> add_e_typ env (typ_of_annot (l, annot)) (rewrap (E_cons (pat_to_exp p, pat_to_exp ps)))
   | P_string_append pats ->
       let empty_string = annot_exp (E_lit (L_aux (L_string "", l))) l env string_typ in
       let string_append str1 str2 = annot_exp (E_app (mk_id "string_append", [str1; str2])) l env string_typ in
@@ -1439,14 +1445,14 @@ let rewrite_ast_remove_bitvector_pats env ast =
   let rewrite_def d =
     let d = rewriters.rewrite_def rewriters d in
     match d with
-    | DEF_aux (DEF_let (pat, exp), def_annot) ->
+    | Def_aux (Def_let (pat, exp), def_annot) ->
         let pat', (_, _, letbinds) = remove_bitvector_pat pat in
         let defvals =
           List.map
-            (fun (pat, exp) -> DEF_aux (DEF_let (pat, exp), mk_def_annot (gen_loc def_annot.loc) def_annot.env))
+            (fun (pat, exp) -> Def_aux (Def_let (pat, exp), mk_def_annot (gen_loc def_annot.loc) def_annot.env))
             letbinds
         in
-        [DEF_aux (DEF_let (pat', exp), def_annot)] @ defvals
+        [Def_aux (Def_let (pat', exp), def_annot)] @ defvals
     | d -> [d]
   in
   (* FIXME See above in rewrite_sizeof *)
@@ -1944,7 +1950,7 @@ let rewrite_add_unspecified_rec env ast =
     | _ -> fd
   in
   let rewrite_def = function
-    | DEF_aux (DEF_fundef fd, def_annot) -> DEF_aux (DEF_fundef (rewrite_function fd), def_annot)
+    | Def_aux (Def_fundef fd, def_annot) -> Def_aux (Def_fundef (rewrite_function fd), def_annot)
     | d -> d
   in
   { ast with defs = List.map rewrite_def ast.defs }
@@ -1980,7 +1986,7 @@ let pat_var (P_aux (paux, a)) =
       }
     ]} *)
 let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
-  let rewrite_fundef typquant (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
+  let rewrite_fundef tq ctor_typ_map (FD_aux (FD_function (r_o, t_o, clauses), ((l, _) as fdannot))) def_annot =
     (* let rec_clauses, clauses = List.partition is_funcl_rec clauses in *)
     let clauses, aux_funs =
       List.fold_left
@@ -1988,7 +1994,7 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
           let pat, guard, exp, annot = destruct_pexp pexp in
           match pat with
           | P_aux (P_app (ctor_id, args), pannot) | P_aux (P_tuple [P_aux (P_app (ctor_id, args), pannot)], _) -> (
-              let ctor_typq, ctor_typ = Env.get_union_id ctor_id env in
+              let ctor_typq, ctor_typ = Bindings.find ctor_id ctor_typ_map in
               let args = match args with [P_aux (P_tuple args, _)] -> args | _ -> args in
               let argstup_typ = tuple_typ (List.map typ_of_pat args) in
               let pannot' = swaptyp argstup_typ pannot in
@@ -2026,20 +2032,16 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
       let funcls = List.map (fun (fcl, _, _) -> fcl) aux_funs in
       let env, quants, args_typ, ret_typ =
         match aux_funs with
-        | (FCL_aux (FCL_funcl (_, pexp), _), ctor_typq, ctor_typ) :: _ -> (
+        | (FCL_aux (FCL_funcl (_, pexp), _), _ctor_typq, ctor_typ) :: _ -> (
             let pat, _, exp, _ = destruct_pexp pexp in
+            (* We don't use ctor_typq here because we will have substituted them all *)
             let ctor_quants args_typ =
-              List.filter (fun qi -> KOptSet.subset (kopts_of_quant_item qi) (kopts_of_typ args_typ)) ctor_typq
+              List.filter (fun qi -> KOptSet.subset (kopts_of_quant_item qi) (kopts_of_typ args_typ)) tq
             in
             match ctor_typ with
-            | Typ_aux (Typ_fn ([Typ_aux (Typ_exist (kopts, nc, args_typ), _)], _), _) ->
+            | Typ_aux (Typ_exist (kopts, nc, args_typ), _) ->
                 (env_of exp, ctor_quants args_typ @ List.map mk_qi_kopt kopts @ [mk_qi_nc nc], args_typ, typ_of exp)
-            | Typ_aux (Typ_fn ([args_typ], _), _) -> (env_of exp, ctor_quants args_typ, args_typ, typ_of exp)
-            | _ ->
-                raise
-                  (Reporting.err_unreachable l __POS__
-                     ("Union constructor has non-function type: " ^ string_of_typ ctor_typ)
-                  )
+            | args_typ -> (env_of exp, ctor_quants args_typ, args_typ, typ_of exp)
           )
         | _ -> raise (Reporting.err_unreachable l __POS__ "rewrite_split_fun_constr_pats: empty auxiliary function")
       in
@@ -2053,89 +2055,113 @@ let rewrite_split_fun_ctor_pats fun_name effect_info env ast =
       let val_spec = VS_aux (VS_val_spec (mk_typschm quants fun_typ, id, None), (Parse_ast.Unknown, empty_tannot)) in
       let fundef = FD_aux (FD_function (r_o, t_o, funcls), fdannot) in
       let def_annot = mk_def_annot (gen_loc def_annot.loc) def_annot.env in
-      (DEF_aux (DEF_val val_spec, def_annot) :: valdefs, DEF_aux (DEF_fundef fundef, def_annot) :: fundefs)
+      (Def_aux (Def_val val_spec, def_annot) :: valdefs, Def_aux (Def_fundef fundef, def_annot) :: fundefs)
     in
     let valdefs, fundefs =
       Bindings.fold add_aux_def aux_funs
-        ([], [DEF_aux (DEF_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot)])
+        ([], [Def_aux (Def_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot)])
     in
     (valdefs @ fundefs, List.map fst (Bindings.bindings aux_funs))
   in
-  let typquant =
-    List.fold_left
-      (fun tq def ->
-        match def with
-        | DEF_aux (DEF_val (VS_aux (VS_val_spec (TypSchm_aux (TypSchm_ts (tq, _), _), id, _), _)), _)
-          when string_of_id id = fun_name ->
-            tq
-        | _ -> tq
-      )
-      [] ast.defs
-  in
-  let defs, new_effect_info =
-    List.fold_right
-      (fun def (defs, effect_info) ->
-        match def with
-        | DEF_aux (DEF_fundef fundef, def_annot) when string_of_id (id_of_fundef fundef) = fun_name ->
-            let new_defs, new_ids = rewrite_fundef typquant fundef def_annot in
-            (new_defs @ defs, List.fold_left (Effects.copy_function_effect (id_of_fundef fundef)) effect_info new_ids)
-        | _ -> (def :: defs, effect_info)
-      )
-      ast.defs ([], effect_info)
-  in
 
-  (* If we have a call to execute(Clause(...)) we can directly
-     transform that to execute_Clause(...). This removes recursion
-     from when one execute clause is implemented in terms of another,
-     like RISC-V compressed instructions. *)
-  let optimize_split_call (f, args) =
-    match args with
-    | [E_aux (E_app (ctor_id, ctor_args), annot)]
-      when string_of_id f = fun_name && Env.is_union_constructor ctor_id (env_of_annot annot) -> (
-        match ctor_args with
-        | [E_aux (E_tuple ctor_args, _)] -> E_app (prepend_id (fun_name ^ "_") ctor_id, ctor_args)
-        | [ctor_arg] -> E_app (prepend_id (fun_name ^ "_") ctor_id, [ctor_arg])
-        | _ -> Reporting.unreachable (fst annot) __POS__ "Constructor with more than 1 argument found in split rewrite"
-      )
-    | _ -> E_app (f, args)
-  in
-  let optimize_exp = fold_exp { id_exp_alg with e_app = optimize_split_call } in
+  match
+    let tq, arg_typ =
+      match Env.get_val_spec_orig (mk_id fun_name) env with
+      | tq, Typ_aux (Typ_fn ([arg_typ], _), _) -> (tq, arg_typ)
+      | tq, Typ_aux (Typ_fn (arg_typs, _), l) -> (tq, Typ_aux (Typ_tuple arg_typs, l))
+      | _, Typ_aux (_, l) -> Reporting.unreachable l __POS__ ("Function " ^ fun_name ^ " has non-function type")
+    in
+    match Env.expand_synonyms env arg_typ with
+    | Typ_aux (Typ_app (typ_ctor, arg_typs), _) ->
+        let typ_tq, typ_ctors = Bindings.find typ_ctor (Env.get_variants env) in
+        let subst typ =
+          List.fold_left2 (fun typ kopt arg -> typ_subst (kopt_kid kopt) arg typ) typ (quant_kopts typ_tq) arg_typs
+        in
+        let m =
+          List.fold_left
+            (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, subst typ) m)
+            Bindings.empty typ_ctors
+        in
+        (tq, m)
+    | Typ_aux (Typ_id typ_ctor, _) ->
+        let typ_tq, typ_ctors = Bindings.find typ_ctor (Env.get_variants env) in
+        let m =
+          List.fold_left
+            (fun m (Tu_aux (Tu_ty_id (typ, id), ann)) -> Bindings.add id (typ_tq, typ) m)
+            Bindings.empty typ_ctors
+        in
+        (tq, m)
+    | _ -> raise Not_found
+  with
+  | exception _ -> (ast, effect_info, env)
+  | tq, ctor_typ_map ->
+      let defs, new_effect_info =
+        List.fold_right
+          (fun def (defs, effect_info) ->
+            match def with
+            | Def_aux (Def_fundef fundef, def_annot) when string_of_id (id_of_fundef fundef) = fun_name ->
+                let new_defs, new_ids = rewrite_fundef tq ctor_typ_map fundef def_annot in
+                ( new_defs @ defs,
+                  List.fold_left (Effects.copy_function_effect (id_of_fundef fundef)) effect_info new_ids
+                )
+            | _ -> (def :: defs, effect_info)
+          )
+          ast.defs ([], effect_info)
+      in
 
-  let defs =
-    List.map
-      (fun def ->
-        match def with
-        | DEF_aux (DEF_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot) ->
-            DEF_aux
-              ( DEF_fundef
-                  (FD_aux
-                     ( FD_function
-                         ( r_o,
-                           t_o,
-                           List.map
-                             (fun (FCL_aux (FCL_funcl (id, Pat_aux (pexp, pann)), fannot)) ->
-                               match pexp with
-                               | Pat_exp (pat, exp) ->
-                                   FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, optimize_exp exp), pann)), fannot)
-                               | Pat_when (pat, guard, exp) ->
-                                   FCL_aux
-                                     ( FCL_funcl
-                                         (id, Pat_aux (Pat_when (pat, optimize_exp guard, optimize_exp exp), pann)),
-                                       fannot
-                                     )
-                             )
-                             clauses
-                         ),
-                       fdannot
-                     )
-                  ),
-                def_annot
-              )
-        | _ -> def
-      )
-      defs
-  in
-  ({ ast with defs }, new_effect_info, env)
+      (* If we have a call to execute(Clause(...)) we can directly
+       transform that to execute_Clause(...). This removes recursion
+       from when one execute clause is implemented in terms of another,
+       like RISC-V compressed instructions. *)
+      let optimize_split_call (f, args) =
+        match args with
+        | [E_aux (E_app (ctor_id, ctor_args), annot)]
+          when string_of_id f = fun_name && Env.is_union_constructor ctor_id (env_of_annot annot) -> (
+            match ctor_args with
+            | [E_aux (E_tuple ctor_args, _)] -> E_app (prepend_id (fun_name ^ "_") ctor_id, ctor_args)
+            | [ctor_arg] -> E_app (prepend_id (fun_name ^ "_") ctor_id, [ctor_arg])
+            | _ ->
+                Reporting.unreachable (fst annot) __POS__ "Constructor with more than 1 argument found in split rewrite"
+          )
+        | _ -> E_app (f, args)
+      in
+      let optimize_exp = fold_exp { id_exp_alg with e_app = optimize_split_call } in
+
+      let defs =
+        List.map
+          (fun def ->
+            match def with
+            | Def_aux (Def_fundef (FD_aux (FD_function (r_o, t_o, clauses), fdannot)), def_annot) ->
+                Def_aux
+                  ( Def_fundef
+                      (FD_aux
+                         ( FD_function
+                             ( r_o,
+                               t_o,
+                               List.map
+                                 (fun (FCL_aux (FCL_funcl (id, Pat_aux (pexp, pann)), fannot)) ->
+                                   match pexp with
+                                   | Pat_exp (pat, exp) ->
+                                       FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, optimize_exp exp), pann)), fannot)
+                                   | Pat_when (pat, guard, exp) ->
+                                       FCL_aux
+                                         ( FCL_funcl
+                                             (id, Pat_aux (Pat_when (pat, optimize_exp guard, optimize_exp exp), pann)),
+                                           fannot
+                                         )
+                                 )
+                                 clauses
+                             ),
+                           fdannot
+                         )
+                      ),
+                    def_annot
+                  )
+            | _ -> def
+          )
+          defs
+      in
+      ({ ast with defs }, new_effect_info, env)
 
 let rewrite_undefined mwords env =
   let rewrite_e_aux (E_aux (e_aux, (l, _)) as exp) =
@@ -2320,6 +2346,8 @@ let letbind (v : 'a exp) (body : 'a exp -> 'a exp) : 'a exp =
 let rec mapCont (f : 'b -> ('b -> 'a exp) -> 'a exp) (l : 'b list) (k : 'b list -> 'a exp) : 'a exp =
   match l with [] -> k [] | exp :: exps -> f exp (fun exp -> mapCont f exps (fun exps -> k (exp :: exps)))
 
+(* Sequence all effects using a ANF transformation like Flanagan et al's PLDI 1993 paper. *)
+
 let rewrite_ast_letbind_effects effect_info env =
   let monadic (E_aux (aux, (l, tannot))) = E_aux (aux, (l, add_effect_annot tannot monadic_effect)) in
 
@@ -2477,15 +2505,15 @@ let rewrite_ast_letbind_effects effect_info env =
     in
     FD_aux (FD_function (recopt, tannotopt, List.map rewrite_funcl funcls), fdannot)
   in
-  let rewrite_def rewriters (DEF_aux (aux, def_annot)) =
+  let rewrite_def rewriters (Def_aux (aux, def_annot)) =
     let aux =
       match aux with
-      | DEF_let (pat, exp) -> DEF_let (pat, n_exp_term (needs_monad exp) exp)
-      | DEF_fundef fdef -> DEF_fundef (rewrite_fun rewriters fdef)
-      | DEF_internal_mutrec fdefs -> DEF_internal_mutrec (List.map (rewrite_fun rewriters) fdefs)
+      | Def_let (pat, exp) -> Def_let (pat, n_exp_term (needs_monad exp) exp)
+      | Def_fundef fdef -> Def_fundef (rewrite_fun rewriters fdef)
+      | Def_internal_mutrec fdefs -> Def_internal_mutrec (List.map (rewrite_fun rewriters) fdefs)
       | _ -> aux
     in
-    DEF_aux (aux, def_annot)
+    Def_aux (aux, def_annot)
   in
   fun ast ->
     ( rewrite_ast_base
@@ -2623,14 +2651,16 @@ let rewrite_ast_pat_lits add_types rewrite_lit env ast =
                 annot
               )
       )
-    | Pat_when (pat, guard, exp) ->
+    | Pat_when (pat, guard, exp) -> (
         let pat = fold_pat { id_pat_alg with p_aux = rewrite_pat } pat in
         let guard_annot = (fst annot, mk_tannot (env_of exp) bool_typ) in
-        Pat_aux
-          ( Pat_when
-              (pat, List.fold_left (fun g g' -> E_aux (E_app (mk_and_bool (), [g; g']), guard_annot)) guard !guards, exp),
-            annot
-          )
+        let mk_and g g' = E_aux (E_app (mk_and_bool (), [g; g']), guard_annot) in
+        (* Test the literals before the guard, as the guard is only
+           evaluated when the pattern matches. *)
+        match !guards with
+        | [] -> Pat_aux (Pat_when (pat, guard, exp), annot)
+        | g :: gs -> Pat_aux (Pat_when (pat, mk_and (List.fold_left mk_and g gs) guard, exp), annot)
+      )
   in
 
   let rewrite_funcl (FCL_aux (FCL_funcl (id, pexp), (l, annot))) =
@@ -2640,7 +2670,7 @@ let rewrite_ast_pat_lits add_types rewrite_lit env ast =
     FD_aux (FD_function (recopt, tannotopt, List.map rewrite_funcl funcls), (l, annot))
   in
   let rewrite_def = function
-    | DEF_aux (DEF_fundef fdef, def_annot) -> DEF_aux (DEF_fundef (rewrite_fun fdef), def_annot)
+    | Def_aux (Def_fundef fdef, def_annot) -> Def_aux (Def_fundef (rewrite_fun fdef), def_annot)
     | def -> def
   in
 
@@ -2648,9 +2678,153 @@ let rewrite_ast_pat_lits add_types rewrite_lit env ast =
   let ast = rewrite_ast_base { rewriters_base with rewrite_exp = (fun _ -> fold_exp alg) } ast in
   { ast with defs = List.map rewrite_def ast.defs }
 
-(* Now all expressions have no blocks anymore, any term is a sequence of let-expressions,
- * internal let-expressions, or internal plet-expressions ended by a term that does not
- * access memory or registers and does not update variables *)
+(* The Lean backend doesn't use letbind_effects because it uses Lean's do syntax to keep more of the
+   structure of the model.  However, we still rewrite variable updates, so this rewrite pulls
+   assignments out into their own let-bound expressions.  Note that we also need to lift out any
+   other complex subexpressions to maintain ordering. *)
+
+let lift_out_var_updates _env ast =
+  let is_trivial = function E_aux ((E_id _ | E_lit _), _) -> true | _ -> false in
+
+  let rec aux (E_aux (e, ((l, _) as annot)) as exp) =
+    match e with
+    | E_tuple exps -> if updates_vars exp then aux_exps (fun exps -> E_aux (E_tuple exps, annot)) exps l annot else exp
+    | E_app (f, args) ->
+        if updates_vars exp then aux_exps (fun exps -> E_aux (E_app (f, exps), annot)) args l annot else exp
+    | E_vector exps ->
+        if updates_vars exp then aux_exps (fun exps -> E_aux (E_vector exps, annot)) exps l annot else exp
+    | E_list exps -> if updates_vars exp then aux_exps (fun exps -> E_aux (E_list exps, annot)) exps l annot else exp
+    | E_cons (e1, e2) ->
+        if updates_vars exp then
+          aux
+            (lift_exp e1 (typ_of e1) (fun e1' -> lift_exp e2 (typ_of e2) (fun e2' -> E_aux (E_cons (e1', e2'), annot))))
+        else exp
+    (* A different choice would be to push E_typ down... *)
+    | E_typ (typ, exp) -> E_aux (E_typ (typ, aux exp), annot)
+    | E_if (cond, e_true, e_false) ->
+        if updates_vars cond then (
+          let v = fresh_id "c__" l in
+          let pat = add_p_typ (env_of_annot annot) bool_typ (P_aux (P_id v, swaptyp bool_typ annot)) in
+          aux
+            (E_aux
+               (E_let (pat, cond, E_aux (E_if (E_aux (E_id v, swaptyp bool_typ annot), e_true, e_false), annot)), annot)
+            )
+        )
+        else E_aux (E_if (cond, aux e_true, aux e_false), annot)
+    | E_loop (loop, measure, cond, body) ->
+        if updates_vars cond then raise (Reporting.err_todo l "Assignment in loop condition")
+        else E_aux (E_loop (loop, measure, cond, aux body), annot)
+    | E_for (id, start, stop, by, dir, body) ->
+        if updates_vars start || updates_vars stop || updates_vars by then
+          raise (Reporting.err_todo l "Assignment in loop condition")
+        else E_aux (E_for (id, start, stop, by, dir, aux body), annot)
+    | E_struct (id, fexps) ->
+        if updates_vars exp then (
+          let id_annots, exps =
+            List.split (List.map (fun (FE_aux (FE_fexp (id, e), annot)) -> ((id, annot), e)) fexps)
+          in
+          let wrap exps =
+            let fexps = List.map2 (fun (id, annot) e -> FE_aux (FE_fexp (id, e), annot)) id_annots exps in
+            E_aux (E_struct (id, fexps), annot)
+          in
+          aux_exps wrap exps l annot
+        )
+        else exp
+    | E_struct_update (e_struct, fexps) ->
+        if updates_vars e_struct then
+          aux (lift_exp e_struct (typ_of e_struct) (fun e -> E_aux (E_struct_update (e, fexps), annot)))
+        else if updates_vars exp then (
+          let id_annots, exps =
+            List.split (List.map (fun (FE_aux (FE_fexp (id, e), annot)) -> ((id, annot), e)) fexps)
+          in
+          let wrap exps =
+            let fexps = List.map2 (fun (id, annot) e -> FE_aux (FE_fexp (id, e), annot)) id_annots exps in
+            E_aux (E_struct_update (e_struct, fexps), annot)
+          in
+          aux_exps wrap exps l annot
+        )
+        else exp
+    | E_field (e_struct, id) ->
+        if updates_vars exp then
+          aux (lift_exp e_struct (typ_of e_struct) (fun e -> E_aux (E_field (e_struct, id), annot)))
+        else exp
+    | E_match (e_discr, cases) ->
+        if updates_vars e_discr then
+          aux (lift_exp e_discr (typ_of e_discr) (fun e -> E_aux (E_match (e_discr, cases), annot)))
+        else E_aux (E_match (e_discr, List.map aux_pexp cases), annot)
+    | E_let (pat, e1, e2) -> E_aux (E_let (pat, aux e1, aux e2), annot)
+    | E_assign (lexp, e) ->
+        if updates_vars e then aux (lift_exp e (typ_of e) (fun e -> E_aux (E_assign (lexp, e), annot))) else exp
+    | E_return e -> if updates_vars e then aux (lift_exp e (typ_of e) (fun e -> E_aux (E_return e, annot))) else exp
+    | E_exit e -> if updates_vars e then aux (lift_exp e (typ_of e) (fun e -> E_aux (E_return e, annot))) else exp
+    | E_throw e -> if updates_vars e then aux (lift_exp e (typ_of e) (fun e -> E_aux (E_throw e, annot))) else exp
+    | E_try (body, cases) -> E_aux (E_try (aux body, List.map aux_pexp cases), annot)
+    | E_assert (e1, e2) ->
+        if updates_vars exp then
+          aux
+            (lift_exp e1 (typ_of e1) (fun e1' -> lift_exp e2 (typ_of e2) (fun e2' -> E_aux (E_assert (e1', e2'), annot)))
+            )
+        else exp
+    | E_var (lexp, e_init, body) ->
+        if updates_vars e_init then aux (lift_exp e_init (typ_of e_init) (fun e -> E_aux (E_var (lexp, e, body), annot)))
+        else E_aux (E_var (lexp, e_init, aux body), annot)
+    | E_internal_assume (nc, body) -> E_aux (E_internal_assume (nc, aux body), annot)
+    | E_vector_append _ (* TODO: is this still used? *) | E_id _ | E_lit _ | E_sizeof _ | E_config _ | E_ref _ | E_undef
+    | E_internal_value _ | E_constraint _ ->
+        exp
+    | E_block _ ->
+        Reporting.unreachable l __POS__
+          ("Expression should have been rewritten away before lift_out_var_updates: " ^ string_of_exp exp)
+    | E_internal_plet _ | E_internal_return _ ->
+        Reporting.unreachable l __POS__
+          ("Internal expression form that lift_out_var_updates doesn't expect: " ^ string_of_exp exp)
+  and aux_pexp (Pat_aux (p, ((l, _) as annot))) =
+    match p with
+    | Pat_exp (pat, exp) -> Pat_aux (Pat_exp (pat, aux exp), annot)
+    | Pat_when (pat, guard, exp) ->
+        if updates_vars guard then
+          Reporting.unreachable l __POS__ ("Assignment in pattern guard: " ^ string_of_exp guard)
+        else Pat_aux (Pat_when (pat, guard, aux exp), annot)
+  and lift_exp (E_aux (_, ((l, _) as annot)) as exp) typ k =
+    if is_trivial exp then k exp
+    else (
+      let v = fresh_id "l__" l in
+      let pat = add_p_typ (env_of_annot annot) typ (P_aux (P_id v, annot)) in
+      let (E_aux (_, annot') as tail) = k (E_aux (E_id v, annot)) in
+      E_aux (E_let (pat, aux exp, tail), annot')
+    )
+  and aux_exps wrap exps l annot =
+    let bindings = List.map (fun exp -> (fresh_id "t__" l, typ_of exp, exp)) exps in
+    let trivial_exp =
+      wrap
+        (List.map
+           (fun (id, typ, exp) ->
+             if is_trivial exp then exp
+             else if is_unit_typ typ then E_aux (E_lit (L_aux (L_unit, l)), swaptyp unit_typ annot)
+             else E_aux (E_id id, swaptyp typ annot)
+           )
+           bindings
+        )
+    in
+    List.fold_right
+      (fun (id, typ, exp) out_exp ->
+        if is_trivial exp then out_exp
+        else (
+          let pat =
+            if is_unit_typ typ then P_aux (P_wild, swaptyp typ annot)
+            else add_p_typ (env_of_annot annot) typ (P_aux (P_id id, swaptyp typ annot))
+          in
+          E_aux (E_let (pat, exp, out_exp), annot)
+        )
+      )
+      bindings trivial_exp
+  in
+  let rewrite_exp _ exp = aux exp in
+  rewrite_ast_base { rewriters_base with rewrite_exp } ast
+
+(* Now all expressions have no blocks anymore, and all variable updates have been lifted out into
+   their own, properly sequenced, (internal-)let expressions by letbind_effects or
+   lift_out_var_updates. *)
 
 type 'a updated_term = Added_vars of 'a exp * 'a pat | Same_vars of 'a exp
 
@@ -2673,6 +2847,9 @@ let rec rewrite_var_updates (E_aux (expaux, ((l, _) as annot)) as exp) =
         add_p_typ env typ (annot_pat (P_tuple pats) l env typ)
   in
 
+  (* Add a tuple for the variables at the end of an expression; i.e., at the end of a sequence of
+     bindings.  The overwrite argument indicates that the result of the expression is thrown
+     away, so only the variables are required. *)
   let rec add_vars overwrite (E_aux (expaux, annot) as exp) vars =
     match expaux with
     | E_let (pat, bind, exp) ->
@@ -2701,14 +2878,19 @@ let rec rewrite_var_updates (E_aux (expaux, ((l, _) as annot)) as exp) =
     | E_internal_assume (nc, exp) ->
         let exp = add_vars overwrite exp vars in
         E_aux (E_internal_assume (nc, exp), swaptyp (typ_of exp) annot)
+    | E_block _ -> Reporting.unreachable (fst annot) __POS__ "Block expression in rewrite_var_updates"
     | _ ->
-        (* after rewrite_ast_letbind_effects there cannot be terms that have
-           effects/update local variables in "tail-position": check n_exp_term
-           and where it is used. *)
         if overwrite then (
           let wild = P_aux (P_wild, annot) in
           let exp' = tuple_exp vars in
           E_aux (E_let (wild, exp, exp'), swaptyp (typ_of exp') annot) |> add_typs_let env (typ_of exp) (typ_of exp')
+          (* If we only did the lift_vars rewrite there might be an if/match expression at the end,
+           but we'll add variables inside the cases later, not here. *)
+        )
+        else if updates_vars exp then (
+          let var_id = fresh_id "a__" (fst annot) in
+          let final_exp = tuple_exp (E_aux (E_id var_id, annot) :: vars) in
+          E_aux (E_let (P_aux (P_id var_id, annot), exp, final_exp), swaptyp (typ_of final_exp) annot)
         )
         else tuple_exp (exp :: vars)
   in
@@ -2859,19 +3041,40 @@ let rec rewrite_var_updates (E_aux (expaux, ((l, _) as annot)) as exp) =
           let v = E_aux (E_if (c, e1, e2), (gen_loc el, mk_tannot env typ)) in
           Added_vars (v, tuple_pat (if overwrite then varpats else pat :: varpats))
         )
-    | E_let (lpat, bind, body) when updates_vars body && not (updates_vars bind) ->
-        (* A let whose body updates variables (as rewrite_tuple_assignments
-           produces): its body returns them, as an if's branches do. Without
-           rewrite_ast_letbind_effects, which the Lean target omits, nothing
-           else lifts these updates out of the let. *)
-        let vars, varpats = find_updated_vars body |> IdSet.inter used_vars |> mk_var_exps_pats pl env in
-        if vars = [] then Same_vars (rewrite_var_updates full_exp)
-        else (
-          let body = rewrite_var_updates (add_vars overwrite body vars) in
-          let typ = typ_of body in
-          let v = E_aux (E_let (lpat, bind, body), (gen_loc el, mk_tannot env typ)) in
-          Added_vars (v, tuple_pat (if overwrite then varpats else pat :: varpats))
-        )
+    (* Note that this rule isn't required when letbind_effects has been used; the ANF-like form
+       doesn't allow nested lets. *)
+    | E_let ((P_aux (lpaux, (lpl, lpannot)) as lpat), bind, body) -> (
+        let overwrite_bind = match lpaux with P_wild | P_typ (_, P_aux (P_wild, _)) -> true | _ -> false in
+        let vars_bind = find_updated_vars bind in
+        let vars_body = find_updated_vars body in
+        let add_vars_body, varpats =
+          IdSet.union vars_bind vars_body |> IdSet.inter used_vars |> mk_var_exps_pats pl env
+        in
+        let add_vars_bind, varpats_body =
+          IdSet.inter vars_bind (IdSet.union used_vars (find_used_vars body)) |> mk_var_exps_pats lpl env
+        in
+        match (add_vars_bind, add_vars_body) with
+        | [], [] -> Same_vars (E_aux (E_let (lpat, rewrite_var_updates bind, rewrite_var_updates body), annot))
+        | [], _ :: _ ->
+            let bind = rewrite_var_updates bind in
+            let body = rewrite_var_updates (add_vars overwrite body add_vars_body) in
+            let e = E_aux (E_let (lpat, bind, body), (gen_loc el, mk_tannot env (typ_of body))) in
+            Added_vars (e, tuple_pat (if overwrite then varpats else pat :: varpats))
+        | _ :: _, [] ->
+            let bind = rewrite_var_updates (add_vars overwrite_bind bind add_vars_bind) in
+            let body = rewrite_var_updates body in
+            let e =
+              E_aux
+                (E_let (tuple_pat (if overwrite_bind then varpats_body else lpat :: varpats_body), bind, body), annot)
+            in
+            Same_vars e
+        | _ :: _, _ :: _ ->
+            let bind = rewrite_var_updates (add_vars overwrite_bind bind add_vars_bind) in
+            let body = rewrite_var_updates (add_vars overwrite body add_vars_body) in
+            let lpat = tuple_pat (if overwrite then varpats_body else lpat :: varpats_body) in
+            let e = E_aux (E_let (lpat, bind, body), (gen_loc el, mk_tannot env (typ_of body))) in
+            Added_vars (e, tuple_pat (if overwrite then varpats else pat :: varpats))
+      )
     | E_match (e1, ps) | E_try (e1, ps) ->
         let is_case = match expaux with E_match _ -> true | _ -> false in
         let vars, varpats =
@@ -2942,15 +3145,8 @@ let rec rewrite_var_updates (E_aux (expaux, ((l, _) as annot)) as exp) =
         | Added_vars (exp', pat') -> Added_vars (add_e_typ (env_of exp') (typ_of exp') exp', pat')
         | Same_vars exp' -> Same_vars (E_aux (E_typ (typ, exp'), annot))
       )
-    | _ ->
-        if updates_vars full_exp then Same_vars (rewrite_var_updates full_exp)
-        else
-          (* after rewrite_ast_letbind_effects this expression is pure and updates
-           no variables: check n_exp_term and where it's used. *)
-          Same_vars (E_aux (expaux, annot))
+    | _ -> if updates_vars full_exp then Same_vars (rewrite_var_updates full_exp) else Same_vars (E_aux (expaux, annot))
   in
-
-  let is_trivial = function E_aux ((E_id _ | E_lit _), _) -> true | _ -> false in
 
   match expaux with
   | E_let (pat, v, body) ->
@@ -2990,93 +3186,8 @@ let rec rewrite_var_updates (E_aux (expaux, ((l, _) as annot)) as exp) =
   | E_internal_assume (nc, exp) ->
       let exp' = rewrite_var_updates exp in
       E_aux (E_internal_assume (nc, exp'), annot)
-  | E_tuple exps ->
-      (* We may need to sequence side effects in a tuple, such as:
-
-         {v
-            (i = 3, i) : (unit, int)
-         v}
-
-         To handle this, rewrite it to:
-
-         {v
-            let _ = (i = 3) in ((), i)
-         v}
-
-         If i = 3 was instead a side-effecting expression with a non-unit type
-         we would introduce a new variable rather than using a wildcard and unit literal
-      *)
-      if IdSet.is_empty @@ find_updated_vars exp then exp
-      else (
-        let tuple_typ = typ_of exp in
-        let typs =
-          match tuple_typ with
-          | Typ_aux (Typ_tuple typs, _) -> typs
-          | _ -> Reporting.unreachable l __POS__ "Found tuple without tuple type"
-        in
-        let bindings = List.map2 (fun typ exp -> (fresh_id "t__" l, typ, exp)) typs exps in
-        let trivial_tuple =
-          E_aux
-            ( E_tuple
-                (List.map
-                   (fun (id, typ, exp) ->
-                     if is_trivial exp then exp
-                     else if is_unit_typ typ then E_aux (E_lit (L_aux (L_unit, l)), swaptyp unit_typ annot)
-                     else E_aux (E_id id, swaptyp typ annot)
-                   )
-                   bindings
-                ),
-              annot
-            )
-        in
-        let exp =
-          List.fold_right
-            (fun (id, typ, exp) tup ->
-              if is_trivial exp then tup
-              else (
-                let pat =
-                  if is_unit_typ typ then P_aux (P_wild, swaptyp typ annot)
-                  else add_p_typ env typ (P_aux (P_id id, swaptyp typ annot))
-                in
-                E_aux (E_let (pat, exp, tup), annot)
-              )
-            )
-            bindings trivial_tuple
-        in
-        rewrite_var_updates exp
-      )
-  | E_app (f, args) ->
-      if IdSet.is_empty @@ find_updated_vars exp then exp
-      else (
-        let args = List.map (fun arg -> (fresh_id "a__" l, typ_of arg, arg)) args in
-        let trivial_args =
-          List.map
-            (fun (id, typ, arg) ->
-              if is_trivial arg then arg
-              else if is_unit_typ typ then E_aux (E_lit (L_aux (L_unit, l)), swaptyp unit_typ annot)
-              else E_aux (E_id id, swaptyp typ annot)
-            )
-            args
-        in
-        let trivial_app = E_aux (E_app (f, trivial_args), annot) in
-        let exp =
-          List.fold_right
-            (fun (id, typ, arg) app ->
-              if is_trivial arg then app
-              else (
-                let pat =
-                  if is_unit_typ typ then P_aux (P_wild, swaptyp typ annot)
-                  else add_p_typ env typ (P_aux (P_id id, swaptyp typ annot))
-                in
-                E_aux (E_let (pat, arg, app), annot)
-              )
-            )
-            args trivial_app
-        in
-        rewrite_var_updates exp
-      )
   | _ ->
-      (* There are no other expressions that have effects or variable updates in
+      (* There are no other expressions that have variable updates in
        "tail-position": check the definition n_exp_term and where it is used. *)
       exp
 
@@ -3293,9 +3404,9 @@ let merge_funcls env ast =
           )
   in
   let merge_in_def = function
-    | DEF_aux (DEF_fundef f, def_annot) -> DEF_aux (DEF_fundef (merge_function f), def_annot)
-    | DEF_aux (DEF_internal_mutrec fs, def_annot) ->
-        DEF_aux (DEF_internal_mutrec (List.map merge_function fs), def_annot)
+    | Def_aux (Def_fundef f, def_annot) -> Def_aux (Def_fundef (merge_function f), def_annot)
+    | Def_aux (Def_internal_mutrec fs, def_annot) ->
+        Def_aux (Def_internal_mutrec (List.map merge_function fs), def_annot)
     | d -> d
   in
   { ast with defs = List.map merge_in_def ast.defs }
@@ -3415,7 +3526,7 @@ let rewrite_ast_realize_mappings effect_info env ast =
         let backwards_matches_spec, env = Type_check.check_val_spec env def_annot backwards_matches_spec in
 
         forwards_spec @ backwards_spec @ forwards_matches_spec @ backwards_matches_spec
-    | vs -> [DEF_aux (DEF_val vs, def_annot)]
+    | vs -> [Def_aux (Def_val vs, def_annot)]
   in
   let realize_mapdef def_annot (MD_aux (MD_mapping (id, _, mapcls), (l, (tannot : tannot)))) =
     let forwards_id = mk_id (string_of_id id ^ "_forwards") in
@@ -3525,12 +3636,12 @@ let rewrite_ast_realize_mappings effect_info env ast =
   in
   let rewrite_def def =
     match def with
-    | DEF_aux (DEF_val spec, def_annot) -> realize_val_spec def_annot spec
-    | DEF_aux (DEF_mapdef mdef, def_annot) -> realize_mapdef def_annot mdef
-    | DEF_aux (DEF_overload (id, overloads), def_annot) ->
+    | Def_aux (Def_val spec, def_annot) -> realize_val_spec def_annot spec
+    | Def_aux (Def_mapdef mdef, def_annot) -> realize_mapdef def_annot mdef
+    | Def_aux (Def_overload (id, overloads), def_annot) ->
         [
-          DEF_aux
-            ( DEF_overload
+          Def_aux
+            ( Def_overload
                 ( id,
                   List.concat_map
                     (fun overload ->
@@ -3665,7 +3776,7 @@ let minimise_recursive_functions env ast =
         else FD_aux (FD_function (Rec_aux (Rec_nonrec, Generated l), topt, funcls), ann)
   in
   let rewrite_def = function
-    | DEF_aux (DEF_fundef fd, def_annot) -> DEF_aux (DEF_fundef (rewrite_function fd), def_annot)
+    | Def_aux (Def_fundef fd, def_annot) -> Def_aux (Def_fundef (rewrite_function fd), def_annot)
     | d -> d
   in
   { ast with defs = List.map rewrite_def ast.defs }
@@ -3678,7 +3789,7 @@ let move_loop_measures ast =
     List.fold_left
       (fun m d ->
         match d with
-        | DEF_aux (DEF_loop_measures (id, measures), _) ->
+        | Def_aux (Def_loop_measures (id, measures), _) ->
             (* Allow multiple measure definitions, concatenating them *)
             Bindings.add id (match Bindings.find_opt id m with None -> measures | Some m -> m @ measures) m
         | _ -> m
@@ -3709,12 +3820,12 @@ let move_loop_measures ast =
     List.fold_left
       (fun (m, acc) d ->
         match d with
-        | DEF_aux (DEF_loop_measures _, _) -> (m, acc)
-        | DEF_aux (DEF_fundef fundef, def_annot) ->
-            do_fundef (fun f -> DEF_aux (DEF_fundef f, def_annot)) (m, acc) fundef
-        | DEF_aux (DEF_internal_mutrec fundefs, def_annot) ->
+        | Def_aux (Def_loop_measures _, _) -> (m, acc)
+        | Def_aux (Def_fundef fundef, def_annot) ->
+            do_fundef (fun f -> Def_aux (Def_fundef f, def_annot)) (m, acc) fundef
+        | Def_aux (Def_internal_mutrec fundefs, def_annot) ->
             let m, rfundefs = List.fold_left (do_fundef (fun f -> f)) (m, []) fundefs in
-            (m, DEF_aux (DEF_internal_mutrec (List.rev rfundefs), def_annot) :: acc)
+            (m, Def_aux (Def_internal_mutrec (List.rev rfundefs), def_annot) :: acc)
         | _ -> (m, d :: acc)
       )
       (loop_measures, []) ast.defs
@@ -3742,7 +3853,7 @@ let move_termination_measures env ast =
     List.fold_left
       (fun (m, called) def ->
         match def with
-        | DEF_aux (DEF_measure (id, pat, exp), ann) ->
+        | Def_aux (Def_measure (id, pat, exp), ann) ->
             if Bindings.mem id m then
               raise (Reporting.err_general ann.loc ("Second termination measure given for " ^ string_of_id id))
             else (
@@ -3757,7 +3868,7 @@ let move_termination_measures env ast =
     List.fold_left
       (fun m def ->
         match def with
-        | DEF_aux (DEF_val (VS_aux (VS_val_spec (_, id, _), _)), _) as def when IdSet.mem id called_fns ->
+        | Def_aux (Def_val (VS_aux (VS_val_spec (_, id, _), _)), _) as def when IdSet.mem id called_fns ->
             Bindings.add id def m
         | _ -> m
       )
@@ -3766,26 +3877,26 @@ let move_termination_measures env ast =
   let called_output = ref IdSet.empty in
   let rec aux acc = function
     | [] -> List.rev acc
-    | (DEF_aux (DEF_fundef fd, def_annot) as d) :: t -> (
+    | (Def_aux (Def_fundef fd, def_annot) as d) :: t -> (
         match aux_fd fd with
         | None -> aux (d :: acc) t
         | Some (new_fd, moved_val_specs) ->
-            let new_def = DEF_aux (DEF_fundef new_fd, def_annot) in
+            let new_def = Def_aux (Def_fundef new_fd, def_annot) in
             aux ((new_def :: moved_val_specs) @ acc) t
       )
-    | (DEF_aux (DEF_internal_mutrec fds, def_annot) as d) :: t -> (
+    | (Def_aux (Def_internal_mutrec fds, def_annot) as d) :: t -> (
         match Util.map_changed_default (fun x -> (x, [])) aux_fd fds with
         | None -> aux (d :: acc) t
         | Some xs ->
             let new_fds, moved_val_specss = List.split xs in
-            let new_def = DEF_aux (DEF_internal_mutrec new_fds, def_annot) in
+            let new_def = Def_aux (Def_internal_mutrec new_fds, def_annot) in
             aux ((new_def :: List.concat moved_val_specss) @ acc) t
       )
-    | DEF_aux (DEF_val (VS_aux (VS_val_spec (_, id, _), _)), _) :: t when IdSet.mem id !called_output -> aux acc t
-    | (DEF_aux (DEF_val (VS_aux (VS_val_spec (_, id, _), _)), _) as d) :: t ->
+    | Def_aux (Def_val (VS_aux (VS_val_spec (_, id, _), _)), _) :: t when IdSet.mem id !called_output -> aux acc t
+    | (Def_aux (Def_val (VS_aux (VS_val_spec (_, id, _), _)), _) as d) :: t ->
         called_output := IdSet.add id !called_output;
         aux (d :: acc) t
-    | DEF_aux (DEF_measure _, _) :: t -> aux acc t
+    | Def_aux (Def_measure _, _) :: t -> aux acc t
     | h :: t -> aux (h :: acc) t
   and aux_fd = function
     | FD_aux (FD_function (r, ty, fs), (l, f_ann)) -> (
@@ -3822,8 +3933,8 @@ let rewrite_explicit_measure effect_info env ast =
     | _ -> measures
   in
   let scan_def measures = function
-    | DEF_aux (DEF_fundef fd, _) -> scan_function measures fd
-    | DEF_aux (DEF_internal_mutrec fds, _) -> List.fold_left scan_function measures fds
+    | Def_aux (Def_fundef fd, _) -> scan_function measures fd
+    | Def_aux (Def_internal_mutrec fds, _) -> List.fold_left scan_function measures fds
     | _ -> measures
   in
   let measures = List.fold_left scan_def Bindings.empty ast.defs in
@@ -3987,15 +4098,15 @@ let rewrite_explicit_measure effect_info env ast =
     | _ -> (fd, [])
   in
   let rewrite_def = function
-    | DEF_aux (DEF_val vs, def_annot) -> List.map (fun vs -> DEF_aux (DEF_val vs, def_annot)) (rewrite_spec vs)
-    | DEF_aux (DEF_fundef fd, def_annot) ->
+    | Def_aux (Def_val vs, def_annot) -> List.map (fun vs -> Def_aux (Def_val vs, def_annot)) (rewrite_spec vs)
+    | Def_aux (Def_fundef fd, def_annot) ->
         let fd, extra = rewrite_function (IdSet.singleton (id_of_fundef fd)) fd in
-        List.map (fun f -> DEF_aux (DEF_fundef f, def_annot)) (fd :: extra)
-    | DEF_aux (DEF_internal_mutrec fds, def_annot) as d ->
+        List.map (fun f -> Def_aux (Def_fundef f, def_annot)) (fd :: extra)
+    | Def_aux (Def_internal_mutrec fds, def_annot) as d ->
         let recset = ids_of_def d in
         let fds, extras = List.split (List.map (rewrite_function recset) fds) in
         let extras = List.concat extras in
-        DEF_aux (DEF_internal_mutrec fds, def_annot) :: List.map (fun f -> DEF_aux (DEF_fundef f, def_annot)) extras
+        Def_aux (Def_internal_mutrec fds, def_annot) :: List.map (fun f -> Def_aux (Def_fundef f, def_annot)) extras
     | d -> [d]
   in
   let defs = List.flatten (List.map rewrite_def ast.defs) in
@@ -4042,7 +4153,7 @@ let remove_duplicate_valspecs env ast =
     List.fold_left
       (fun last_externs def ->
         match def with
-        | DEF_aux (DEF_val (VS_aux (VS_val_spec (_, id, externs), _)), _) -> Bindings.add id externs last_externs
+        | Def_aux (Def_val (VS_aux (VS_val_spec (_, id, externs), _)), _) -> Bindings.add id externs last_externs
         | _ -> last_externs
       )
       Bindings.empty ast.defs
@@ -4051,12 +4162,12 @@ let remove_duplicate_valspecs env ast =
     List.fold_left
       (fun (set, defs) def ->
         match def with
-        | DEF_aux (DEF_val (VS_aux (VS_val_spec (typschm, id, _), l)), def_annot) ->
+        | Def_aux (Def_val (VS_aux (VS_val_spec (typschm, id, _), l)), def_annot) ->
             if IdSet.mem id set then (set, defs)
             else (
               let externs = Bindings.find id last_externs in
               let vs = VS_aux (VS_val_spec (typschm, id, externs), l) in
-              (IdSet.add id set, DEF_aux (DEF_val vs, def_annot) :: defs)
+              (IdSet.add id set, Def_aux (Def_val vs, def_annot) :: defs)
             )
         | _ -> (set, def :: defs)
       )
@@ -4073,7 +4184,7 @@ let rewrite_toplevel_consts target type_env ast =
     IdSet.fold (fun id -> subst id (Bindings.find id consts)) subst_ids exp
   in
   let rewrite_def (revdefs, consts) = function
-    | DEF_aux (DEF_let (pat, exp), def_annot) -> (
+    | Def_aux (Def_let (pat, exp), def_annot) -> (
         match unaux_pat pat with
         | P_id id | P_typ (_, P_aux (P_id id, _)) ->
             let exp' = Constant_fold.rewrite_exp_once target istate (subst consts exp) in
@@ -4083,11 +4194,11 @@ let rewrite_toplevel_consts target type_env ast =
                 let pannot = (pat_loc pat, mk_tannot (env_of_pat pat) (typ_of exp')) in
                 let pat' = P_aux (P_typ (typ_of exp', P_aux (P_id id, pannot)), pannot) in
                 let consts' = Bindings.add id exp' consts in
-                (DEF_aux (DEF_let (pat', exp'), def_annot) :: revdefs, consts')
-              with _ -> (DEF_aux (DEF_let (pat, exp), def_annot) :: revdefs, consts)
+                (Def_aux (Def_let (pat', exp'), def_annot) :: revdefs, consts')
+              with _ -> (Def_aux (Def_let (pat, exp), def_annot) :: revdefs, consts)
             )
-            else (DEF_aux (DEF_let (pat, exp), def_annot) :: revdefs, consts)
-        | _ -> (DEF_aux (DEF_let (pat, exp), def_annot) :: revdefs, consts)
+            else (Def_aux (Def_let (pat, exp), def_annot) :: revdefs, consts)
+        | _ -> (Def_aux (Def_let (pat, exp), def_annot) :: revdefs, consts)
       )
     | def -> (def :: revdefs, consts)
   in
@@ -4244,9 +4355,9 @@ let rewrite_unroll_constant_loops _type_env defs =
 let remove_bitfield_records type_env =
   let rewrite_def rewriters = function
     (* Avoid using Env.get_bitfield in case the typing environment is out of date (e.g., due to nexp_ids) *)
-    | DEF_aux (DEF_type (TD_aux (TD_record (id, tq, [((_, typ), _)], _), t_annot)), def_annot)
+    | Def_aux (Def_type (TD_aux (TD_record (id, tq, [((_, typ), _)]), t_annot)), def_annot)
       when Env.is_bitfield id type_env ->
-        DEF_aux (DEF_type (TD_aux (TD_abbrev (id, tq, mk_typ_arg (A_typ typ)), t_annot)), def_annot)
+        Def_aux (Def_type (TD_aux (TD_abbrev (id, tq, mk_typ_arg (A_typ typ)), t_annot)), def_annot)
     | d -> rewriters_base.rewrite_def rewriters d
   in
   let is_bitfield_typ typ =
@@ -4321,7 +4432,7 @@ let rewrite_toplevel_let_patterns env ast =
     | _ -> false
   in
   let rewrite_def = function
-    | DEF_aux (DEF_let (pat, exp), def_annot) as def ->
+    | Def_aux (Def_let (pat, exp), def_annot) as def ->
         if is_pat_simple pat then [def]
         else (
           let l = def_annot.loc in
@@ -4332,7 +4443,7 @@ let rewrite_toplevel_let_patterns env ast =
           let add_pat_typ p =
             match pat with P_aux (P_typ (typ, _), (l, _)) -> P_aux (P_typ (typ, p), (l, mk_tannot env typ)) | _ -> p
           in
-          let base_def = mk_def (DEF_let (add_pat_typ (P_aux (P_id base_id, (def_annot.loc, base_annot))), exp)) env in
+          let base_def = mk_def (Def_let (add_pat_typ (P_aux (P_id base_id, (def_annot.loc, base_annot))), exp)) env in
           let id_defs =
             List.map
               (fun id ->
@@ -4341,7 +4452,7 @@ let rewrite_toplevel_let_patterns env ast =
                 let def_body =
                   E_aux (E_let (pat, E_aux (E_id base_id, (l, base_annot)), E_aux (E_id id, id_annot)), id_annot)
                 in
-                mk_def (DEF_let (P_aux (P_id id, id_annot), def_body)) env
+                mk_def (Def_let (P_aux (P_id id, id_annot), def_body)) env
               )
               (IdSet.elements ids)
           in
@@ -4357,10 +4468,220 @@ let rewrite_toplevel_let_patterns env ast =
    definitions and the external function to disagree on whether the function is pure. *)
 let rewrite_remove_extern_defs target env ast =
   let is_not_extern_def = function
-    | DEF_aux (DEF_fundef fd, _) when Env.is_extern (id_of_fundef fd) env target -> false
+    | Def_aux (Def_fundef fd, _) when Env.is_extern (id_of_fundef fd) env target -> false
     | _ -> true
   in
   { ast with defs = List.filter is_not_extern_def ast.defs }
+
+let rec pat_of_exp (E_aux (e, ann)) =
+  let env = env_of_annot ann in
+  let ( let* ) = Option.bind in
+  let pat_of_fexp (FE_aux (FE_fexp (id, e), _)) =
+    let* pat = pat_of_exp e in
+    Some (id, pat)
+  in
+  let wrap p = Some (P_aux (p, ann)) in
+  match e with
+  | E_id id when is_enum_member id env -> wrap (P_id id)
+  | E_lit lit -> wrap (P_lit lit)
+  | E_typ (typ, exp) ->
+      let* pat = pat_of_exp exp in
+      wrap (P_typ (typ, pat))
+  | E_app (f, args) when Env.is_union_constructor f env ->
+      let* pats = Util.map_all pat_of_exp args in
+      wrap (P_app (f, pats))
+  | E_tuple exps ->
+      let* pats = Util.map_all pat_of_exp exps in
+      wrap (P_tuple pats)
+  | E_vector exps ->
+      let* pats = Util.map_all pat_of_exp exps in
+      wrap (P_vector pats)
+  | E_list exps ->
+      let* pats = Util.map_all pat_of_exp exps in
+      wrap (P_list pats)
+  | E_cons (e1, e2) ->
+      let* p1 = pat_of_exp e1 in
+      let* p2 = pat_of_exp e2 in
+      wrap (P_cons (p1, p2))
+  | E_struct (n, flds) ->
+      let* fldpats = Util.map_all pat_of_fexp flds in
+      wrap (P_struct (n, fldpats, FP_no_wild))
+  | _ -> None
+
+(* Change [if ... == ...] to [match ... with ...] for a given set of types.  Note that the caller
+   should ensure that the set of types is closed.  Do this early to avoid reintroducing patterns
+   that have already been rewritten away. *)
+let rewrite_if_eq types_to_rewrite _env ast =
+  let rec should_rw (Typ_aux (t, _)) =
+    match t with
+    | Typ_id id -> IdSet.mem id types_to_rewrite
+    | Typ_tuple typs -> List.exists should_rw typs
+    | Typ_app (id, typs) -> IdSet.mem id types_to_rewrite || List.exists should_rw_arg typs
+    | _ -> false
+  and should_rw_arg (A_aux (a, _)) = match a with A_typ typ -> should_rw typ | _ -> false in
+
+  (* Support unfolding identifiers fixed by a top-level let *)
+  let values : tannot exp Bindings.t ref = ref Bindings.empty in
+  let scan_def d =
+    match d with
+    | Def_aux (Def_let (P_aux ((P_id id | P_typ (_, P_aux (P_id id, _))), _), exp), _) ->
+        values := Bindings.add id exp !values
+    | _ -> ()
+  in
+  List.iter scan_def ast.defs;
+  let unfold (E_aux (e, _) as exp) =
+    match e with
+    | E_id id | E_typ (_, E_aux (E_id id, _)) -> (
+        match Bindings.find_opt id !values with Some exp' -> exp' | None -> exp
+      )
+    | _ -> exp
+  in
+
+  let rw_if (cond, e_true, e_false) =
+    match cond with
+    | (E_aux (E_typ (_, E_aux (E_app (id, [lhs; rhs]), _)), _) | E_aux (E_app (id, [lhs; rhs]), _))
+      when Id.compare id (mk_id "eq_anything") == 0 && should_rw (typ_of lhs) -> (
+        let emp_annot = (Parse_ast.Unknown, empty_tannot) in
+        let wild_annot = (Parse_ast.Unknown, mk_tannot (env_of lhs) (typ_of lhs)) in
+        match (pat_of_exp (unfold lhs), pat_of_exp (unfold rhs)) with
+        | _, Some pat ->
+            E_match
+              ( lhs,
+                [
+                  Pat_aux (Pat_exp (pat, e_true), emp_annot);
+                  Pat_aux (Pat_exp (P_aux (P_wild, wild_annot), e_false), emp_annot);
+                ]
+              )
+        | Some pat, _ ->
+            E_match
+              ( rhs,
+                [
+                  Pat_aux (Pat_exp (pat, e_true), emp_annot);
+                  Pat_aux (Pat_exp (P_aux (P_wild, wild_annot), e_false), emp_annot);
+                ]
+              )
+        | None, None -> E_if (cond, e_true, e_false)
+      )
+    | _ -> E_if (cond, e_true, e_false)
+  in
+  let rewrite_exp _ = fold_exp { id_exp_alg with e_if = rw_if } in
+  rewrite_ast_base { rewriters_base with rewrite_exp; rewrite_def } ast
+
+(* Partition a datatype by enough prefix characters to make every group smaller than the limit *)
+let partition_datatype l limit cases =
+  let cases = List.map (function Tu_aux (Tu_ty_id (_, id), _) as tu -> (string_of_id id, tu)) cases in
+  let rec char_split i = function
+    | [] -> []
+    | ((s, _) as h) :: t ->
+        let c = s.[i] in
+        let haves, havenots = List.partition (function s, _ -> s.[i] == c) t in
+        ([c], h :: haves) :: char_split i havenots
+  in
+  let rec aux i (l : (char list * (string * type_union) list) list) : (char list * (string * type_union) list) list =
+    List.concat_map
+      (fun (prefix, group) ->
+        if List.length group <= limit then [(prefix, group)]
+        else (
+          let subgroups = char_split i group in
+          let subgroups = aux (i + 1) subgroups in
+          List.map (fun (mid, l) -> (prefix @ mid, l)) subgroups
+        )
+      )
+      l
+  in
+  let groups = aux 0 [([], cases)] in
+  (* This requires > limit distinct characters in the same position in the constructor names *)
+  if List.length groups > limit then raise (Reporting.err_general l "Unable to partition datatype")
+  else List.map (fun (cs, l) -> (String.of_seq (List.to_seq cs), List.map snd l)) groups
+
+let typ_args_of_quant_items typq =
+  let arg_of_kind (K_aux (k, l)) kid =
+    let l = Parse_ast.Generated l in
+    match k with
+    | K_type -> A_typ (Typ_aux (Typ_var kid, l))
+    | K_int -> A_nexp (Nexp_aux (Nexp_var kid, l))
+    | K_bool -> A_bool (NC_aux (NC_var kid, l))
+  in
+  List.filter_map
+    (function
+      | QI_aux (QI_id (KOpt_aux (KOpt_kind (k, kid), l)), _) -> Some (A_aux (arg_of_kind k kid, Parse_ast.Generated l))
+      | QI_aux (QI_constraint _, _) -> None
+      )
+    typq
+
+(* TODO: add attribute recording a split and have the backend produce coercions. *)
+let split_datatype_constructors limit _env ast =
+  let gen_l l = Parse_ast.Generated l in
+  (* Map constructors to their parent constructors, and their new type constructor *)
+  let constructor_map : (id * id) Bindings.t ref = ref Bindings.empty in
+  let typ_update old_typ_constr new_typ_constr l ann =
+    let new_typ =
+      match typ_of_annot (l, ann) with
+      | Typ_aux (Typ_app (id, args), l) when Id.compare id old_typ_constr == 0 ->
+          Typ_aux (Typ_app (new_typ_constr, args), gen_l l)
+      | Typ_aux (Typ_id id, l) when Id.compare id old_typ_constr == 0 -> Typ_aux (Typ_id new_typ_constr, gen_l l)
+      | typ -> typ
+    in
+    (l, replace_typ new_typ ann)
+  in
+  let rec rw_pat rws (P_aux (p, (p_l, p_ann)) as pat) =
+    match p with
+    | P_app (constr, args) -> (
+        match Bindings.find_opt constr !constructor_map with
+        | None -> rewrite_pat rws pat
+        | Some (new_constr, new_typ_constr) ->
+            let args' = List.map (rw_pat rws) args in
+            P_aux
+              ( P_app (new_constr, [P_aux (P_app (constr, args'), typ_update constr new_typ_constr p_l p_ann)]),
+                (gen_l p_l, p_ann)
+              )
+      )
+    | _ -> rewrite_pat rws pat
+  in
+  let rec rw_exp rws (E_aux (e, (e_l, e_ann)) as exp) =
+    match e with
+    | E_app (f, args) -> (
+        match Bindings.find_opt f !constructor_map with
+        | None -> rewrite_exp rws exp
+        | Some (new_constr, new_typ_constr) ->
+            let args' = List.map (rw_exp rws) args in
+            E_aux
+              (E_app (new_constr, [E_aux (E_app (f, args'), typ_update f new_typ_constr e_l e_ann)]), (gen_l e_l, e_ann))
+      )
+    | _ -> rewrite_exp rws exp
+  in
+  let rw_def = rewrite_def { rewriters_base with rewrite_pat = rw_pat; rewrite_exp = rw_exp } in
+  let rec process_defs defs acc =
+    match defs with
+    | [] -> List.rev acc
+    | Def_aux (Def_type (TD_aux (TD_variant (id, typq, cases, false), td_ann)), d_ann) :: t
+      when List.length cases > limit ->
+        let partition = partition_datatype d_ann.loc limit cases in
+        let make_new_def (prefix, cases) =
+          let new_id = append_id id ("_" ^ prefix) in
+          let new_ctor = prepend_id "Make_" new_id in
+          constructor_map :=
+            List.fold_left
+              (fun m (Tu_aux (Tu_ty_id (_, id), _)) -> Bindings.add id (new_ctor, new_id) m)
+              !constructor_map cases;
+          (* We don't filter typq down to the ones appearing in particular cases at hand because
+           the target (currently just Lean) appears to cope with unused type parameters. *)
+          ( Def_aux
+              (Def_type (TD_aux (TD_variant (new_id, typq, cases, false), td_ann)), { d_ann with loc = gen_l d_ann.loc }),
+            Tu_aux
+              ( Tu_ty_id (Typ_aux (Typ_app (new_id, typ_args_of_quant_items typq), d_ann.loc), new_ctor),
+                mk_def_annot (gen_l d_ann.loc) ()
+              )
+          )
+        in
+        let new_defs, new_cases = List.map make_new_def partition |> List.split in
+        process_defs t
+          ((Def_aux (Def_type (TD_aux (TD_variant (id, typq, new_cases, false), td_ann)), d_ann) :: List.rev new_defs)
+          @ acc
+          )
+    | d :: ds -> process_defs ds (rw_def d :: acc)
+  in
+  { ast with defs = process_defs ast.defs [] }
 
 let opt_mono_rewrites = ref false
 let opt_mono_complex_nexps = ref true
@@ -4414,6 +4735,8 @@ type rewriter =
   | Bool_rewriter of (bool -> rewriter)
   | String_rewriter of (string -> rewriter)
   | Literal_rewriter of ((lit -> bool) -> rewriter)
+  | IdSet_rewriter of (IdSet.t -> rewriter)
+  | Int_rewriter of (int -> rewriter)
 
 let basic_rewriter f = Full_rewriter (fun ctx effect_info env ast -> (ctx, f env ast, effect_info, env))
 
@@ -4439,11 +4762,15 @@ type rewriter_arg =
   | Flag_arg of bool ref
   | String_arg of string
   | Literal_arg of string
+  | IdSet_arg of IdSet.t ref
+  | Int_arg of int
 
 let rec describe_rewriter = function
   | String_rewriter rw -> "<string>" :: describe_rewriter (rw "")
   | Bool_rewriter rw -> "<bool>" :: describe_rewriter (rw false)
   | Literal_rewriter rw -> "(ocaml|lem|all)" :: describe_rewriter (rw (fun _ -> true))
+  | IdSet_rewriter rw -> "<idset>" :: describe_rewriter (rw IdSet.empty)
+  | Int_rewriter rw -> "<int>" :: describe_rewriter (rw 0)
   | Full_rewriter _ -> []
 
 let instantiate_rewriter rewriter args =
@@ -4466,6 +4793,8 @@ let instantiate_rewriter rewriter args =
     | Bool_rewriter rw, Bool_arg b -> rw b
     | String_rewriter rw, String_arg str -> rw str
     | Literal_rewriter rw, Literal_arg selector -> rw (selector_function selector)
+    | IdSet_rewriter rw, IdSet_arg idset -> rw !idset
+    | Int_rewriter rw, Int_arg i -> rw i
     | _, _ -> Reporting.unreachable Parse_ast.Unknown __POS__ "Invalid rewrite argument"
   in
   match List.fold_left instantiate rewriter args with
@@ -4517,6 +4846,7 @@ let all_rewriters =
     ("nexp_ids", basic_rewriter rewrite_ast_nexp_ids);
     ("remove_blocks", basic_rewriter rewrite_ast_remove_blocks);
     ("letbind_effects", base_rewriter rewrite_ast_letbind_effects);
+    ("lift_out_var_updates", basic_rewriter lift_out_var_updates);
     ("remove_e_assign", basic_rewriter rewrite_ast_remove_e_assign);
     ("internal_lets", basic_rewriter rewrite_ast_internal_lets);
     ("remove_superfluous_letbinds", basic_rewriter rewrite_ast_remove_superfluous_letbinds);
@@ -4563,6 +4893,8 @@ let all_rewriters =
     ("toplevel_let_patterns", basic_rewriter rewrite_toplevel_let_patterns);
     ("remove_bitfield_records", basic_rewriter remove_bitfield_records);
     ("remove_extern_defs", String_rewriter (fun target -> basic_rewriter (rewrite_remove_extern_defs target)));
+    ("rewrite_if_eq", IdSet_rewriter (fun typs -> basic_rewriter (rewrite_if_eq typs)));
+    ("split_datatype_constructors", Int_rewriter (fun limit -> basic_rewriter (split_datatype_constructors limit)));
   ]
 
 let rewrites_interpreter =

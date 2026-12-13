@@ -96,15 +96,20 @@ let leftarrow = string "←"
 let leftarrowdo = string "← do"
 
 let rec fix_id name =
-  match name with
-  (* Lean keywords to avoid, to expand as needed *)
-  | "_lean_wildcard" -> "_"
-  | "rec" | "def" | "at" | "alias" | "break" | "meta" | "class" -> name ^ "'"
-  | "main" ->
-      the_main_function_has_been_seen := true;
-      "sail_main"
-  | "?" -> "questionMark"
-  | _ -> if String.contains name '#' then fix_id (String.concat "_" (String.split_on_char '#' name)) else name
+  if Util.StringSet.mem name Keywords.lean_keywords then name ^ "'"
+  else (
+    match name with
+    | "_lean_wildcard" -> "_"
+    (* Names automatically generated for types that we should avoid *)
+    | "rec" | "casesOn" | "recOn" | "brecOn" | "below" | "ofNat" | "ofNat_ctorIdx" | "ctorIdx" | "noConfusion"
+    | "noConfusionType" ->
+        name ^ "'"
+    | "main" ->
+        the_main_function_has_been_seen := true;
+        "sail_main"
+    | "?" -> "questionMark"
+    | _ -> if String.contains name '#' then fix_id (String.concat "_" (String.split_on_char '#' name)) else name
+  )
 
 let rename_ctor ctx (Id_aux (i, _) as id) =
   if not (Env.is_union_constructor id ctx.env) then None
@@ -304,7 +309,7 @@ and doc_typ ctx env (Typ_aux (t, _) as typ) =
       nest 2 (parens (flow space [string "Vector"; doc_typ ctx env elem_typ; doc_nexp ctx env m]))
   | Typ_id (Id_aux (Id "unit", _)) -> string "Unit"
   | Typ_id (Id_aux (Id "int", _)) -> string "Int"
-  | Typ_id (Id_aux (Id "string", _)) -> string "String"
+  | Typ_id (Id_aux (Id ("string" | "string_literal"), _)) -> string "String"
   | Typ_app (Id_aux (Id "atom_bool", _), _) | Typ_id (Id_aux (Id "bool", _)) -> string "Bool"
   | Typ_id (Id_aux (Id "bit", _)) -> parens (string "BitVec 1")
   | Typ_id (Id_aux (Id "nat", _)) -> string "Nat"
@@ -328,15 +333,23 @@ and doc_typ ctx env (Typ_aux (t, _) as typ) =
   | Typ_var kid -> doc_kid ctx kid
   | Typ_app (id, args) ->
       parens (doc_id_typ_ctor ctx env id ^^ space ^^ separate_map space (doc_typ_arg ctx env `Only_relevant) args)
-  | Typ_exist (kids, _, typ) ->
+  | Typ_exist (kids, _, typ) -> (
+      let kids_to_print, typ = Deptype_targets.relevant_existential_vars env kids typ in
       let ctx =
         List.fold_left
           (fun ctx (KOpt_aux (KOpt_kind (_, kid), annot)) ->
-            add_single_kid_id_rename ctx (Id_aux (Id "_lean_wildcard", annot)) kid
+            if List.exists (fun k' -> Kid.compare kid (kopt_kid k') == 0) kids_to_print then ctx
+            else add_single_kid_id_rename ctx (Id_aux (Id "_lean_wildcard", annot)) kid
           )
           ctx kids
       in
-      doc_typ ctx env typ
+      match kids_to_print with
+      | [] -> doc_typ ctx env typ
+      | _ :: _ ->
+          let inner = doc_typ ctx env typ in
+          let parameters = separate_map space (fun kopt -> doc_kid ctx (kopt_kid kopt)) kids_to_print in
+          parens (string "Σ " ^^ parameters ^^ string ", " ^^ inner)
+    )
   | _ -> failwith ("Type " ^ string_of_typ_con typ ^ " " ^ string_of_typ typ ^ " not translatable yet.")
 
 and doc_typ_app ctx env (A_aux (t, _) as typ) =
@@ -481,26 +494,26 @@ let string_of_pat_con (P_aux (p, _)) =
   | P_string_append _ -> "P_string_append"
   | P_struct _ -> "P_struct"
 
-let string_of_def (DEF_aux (d, _)) =
+let string_of_def (Def_aux (d, _)) =
   match d with
-  | DEF_type _ -> "DEF_type"
-  | DEF_constraint _ -> "DEF_constraint"
-  | DEF_fundef _ -> "DEF_fundef"
-  | DEF_mapdef _ -> "DEF_mapdef"
-  | DEF_impl _ -> "DEF_impl"
-  | DEF_let _ -> "DEF_let"
-  | DEF_val (VS_aux (VS_val_spec (_, id, _), _)) -> "DEF_val " ^ string_of_id id
-  | DEF_outcome _ -> "DEF_outcome"
-  | DEF_instantiation _ -> "DEF_instantiation"
-  | DEF_fixity _ -> "DEF_fixity"
-  | DEF_overload _ -> "DEF_overload"
-  | DEF_default _ -> "DEF_default"
-  | DEF_scattered _ -> "DEF_scattered"
-  | DEF_measure _ -> "DEF_measure"
-  | DEF_loop_measures _ -> "DEF_loop_measures"
-  | DEF_register _ -> "DEF_register"
-  | DEF_internal_mutrec _ -> "DEF_internal_mutrec"
-  | DEF_pragma _ -> "DEF_pragma"
+  | Def_type _ -> "Def_type"
+  | Def_constraint _ -> "Def_constraint"
+  | Def_fundef _ -> "Def_fundef"
+  | Def_mapdef _ -> "Def_mapdef"
+  | Def_impl _ -> "Def_impl"
+  | Def_let _ -> "Def_let"
+  | Def_val (VS_aux (VS_val_spec (_, id, _), _)) -> "Def_val " ^ string_of_id id
+  | Def_outcome _ -> "Def_outcome"
+  | Def_instantiation _ -> "Def_instantiation"
+  | Def_fixity _ -> "Def_fixity"
+  | Def_overload _ -> "Def_overload"
+  | Def_default _ -> "Def_default"
+  | Def_scattered _ -> "Def_scattered"
+  | Def_measure _ -> "Def_measure"
+  | Def_loop_measures _ -> "Def_loop_measures"
+  | Def_register _ -> "Def_register"
+  | Def_internal_mutrec _ -> "Def_internal_mutrec"
+  | Def_pragma _ -> "Def_pragma"
 
 (** Fix identifiers to match the standard Lean library. *)
 let fixup_match_id (Id_aux (id, l) as id') =
@@ -517,18 +530,33 @@ let rec update_ctx_pat (ctx : context) (P_aux (p, (l, annot)) as pat) =
       List.fold_left update_ctx_pat ctx pats
   | _ -> ctx
 
-let rec doc_pat ?(need_parens = false) ?(in_vector = false) ctx in_match_bv (P_aux (p, (l, annot)) as pat) =
+let rec doc_pat ?(need_parens = false) ?(in_vector = false) ctx in_match_bv (P_aux (p, (l, annot)) as pat) typ =
+  let env = env_of_pat pat in
+  let kids_to_print, typ = Deptype_targets.relevant_type_vars env typ in
+  match kids_to_print with
+  | [] -> doc_pat_no_existential ~need_parens ~in_vector ctx in_match_bv pat typ
+  | _ :: _ ->
+      let inner = doc_pat_no_existential ~need_parens:false ~in_vector ctx in_match_bv pat typ in
+      let pp =
+        string "⟨"
+        ^^ separate_map (string ", ") (fun kid -> doc_kid ctx (kopt_kid kid)) kids_to_print
+        ^^ string ", " ^^ inner ^^ string "⟩"
+      in
+      if need_parens then parens pp else pp
+
+and doc_pat_no_existential ?(need_parens = false) ?(in_vector = false) ctx in_match_bv (P_aux (p, (l, annot)) as pat)
+    typ =
   let opt_parens doc = if need_parens then parens doc else doc in
   let env = env_of_tannot annot in
   match p with
   | P_wild -> underscore
   | P_lit lit -> doc_lit ~width:false lit
-  | P_typ (Typ_aux (Typ_id (Id_aux (Id "bit", _)), _), p) when in_vector -> doc_pat ctx in_match_bv p ^^ string ":1"
+  | P_typ (Typ_aux (Typ_id (Id_aux (Id "bit", _)), _), p) when in_vector -> doc_pat ctx in_match_bv p typ ^^ string ":1"
   | P_typ (Typ_aux (Typ_app (Id_aux (Id id, _), [A_aux (A_nexp (Nexp_aux (Nexp_constant i, _)), _)]), _), p)
     when in_vector && (id = "bits" || id = "bitvector") ->
-      doc_pat ctx in_match_bv p ^^ string ":" ^^ doc_big_int i
-  | P_typ (ptyp, p) when in_vector -> doc_pat ctx in_match_bv p ^^ string ":" ^^ doc_typ ctx env ptyp
-  | P_typ (ptyp, p) -> doc_pat ctx in_match_bv p
+      doc_pat ctx in_match_bv p typ ^^ string ":" ^^ doc_big_int i
+  | P_typ (ptyp, p) when in_vector -> doc_pat ctx in_match_bv p typ ^^ string ":" ^^ doc_typ ctx env ptyp
+  | P_typ (ptyp, p) -> doc_pat ctx in_match_bv p typ
   | P_id id -> (
       match typ_of_pat pat with
       | Typ_aux (Typ_app (Id_aux (Id id', _), [A_aux (A_nexp (Nexp_aux (Nexp_constant i, _)), _)]), _)
@@ -538,30 +566,44 @@ let rec doc_pat ?(need_parens = false) ?(in_vector = false) ctx in_match_bv (P_a
           let prefix = if Type_check.is_enum_member id ctx.env then string "." else empty in
           prefix ^^ (fixup_match_id id |> doc_id_ctor ctx)
     )
-  | P_tuple pats -> separate (string ", ") (List.map (doc_pat ctx in_match_bv) pats) |> parens
-  | P_list pats -> separate (string ", ") (List.map (doc_pat ctx in_match_bv) pats) |> brackets
+  | P_tuple pats ->
+      let typs =
+        match typ with
+        | Typ_aux (Typ_tuple typs, _) -> typs
+        | _ -> unreachable l __POS__ "Tuple pattern with non-tuple type"
+      in
+      separate (string ", ") (List.map2 (doc_pat ctx in_match_bv) pats typs) |> parens
+  | P_list pats ->
+      separate (string ", ") (List.map (fun p -> doc_pat ctx in_match_bv p (typ_of_pat p)) pats) |> brackets
   | P_vector pats
     when List.for_all (fun p -> match p with P_aux (P_lit _, _) -> true | _ -> false) pats && not in_match_bv ->
-      string "0b" ^^ concat (List.map (doc_pat ~in_vector:true ctx in_match_bv) pats)
-  | P_vector pats -> concat (List.map (doc_pat ~in_vector:true ctx in_match_bv) pats)
+      string "0b" ^^ concat (List.map (fun p -> doc_pat ~in_vector:true ctx in_match_bv p (typ_of_pat p)) pats)
+  | P_vector pats -> concat (List.map (fun p -> doc_pat ~in_vector:true ctx in_match_bv p (typ_of_pat p)) pats)
   | P_vector_concat pats -> doc_vector_concat ctx pats
   | P_app (Id_aux (Id "None", _), p) -> string "none"
   | P_app (cons, pats) ->
+      let arg_typ = Deptype_targets.typ_of_constructor env cons typ l in
       opt_parens
         (string "."
         ^^ doc_id_ctor ctx (fixup_match_id cons)
         ^^ space
-        ^^ separate_map (string ", ") (doc_pat ~need_parens:true ctx in_match_bv) pats
+        ^^ separate_map (string ", ") (fun p -> doc_pat ~need_parens:true ctx in_match_bv p arg_typ) pats
         )
-  | P_var (p, _) -> doc_pat ctx in_match_bv p
-  | P_as (pat, id) -> doc_pat ctx in_match_bv pat
+  | P_var (p, _) -> doc_pat ctx in_match_bv p typ
+  | P_as (pat, id) when in_vector || in_match_bv -> doc_pat ctx in_match_bv pat typ
+  | P_as (pat, id) -> doc_id_ctor ctx id ^^ string "@" ^^ doc_pat ~need_parens:true ctx in_match_bv pat typ
   | P_struct (_, pats, _) ->
       let pats =
-        List.map (fun (id, pat) -> separate space [doc_id_ctor ctx id; coloneq; doc_pat ctx in_match_bv pat]) pats
+        List.map
+          (fun (id, pat) -> separate space [doc_id_ctor ctx id; coloneq; doc_pat ctx in_match_bv pat (typ_of_pat pat)])
+          pats
       in
       braces (space ^^ separate (comma ^^ space) pats ^^ space)
   | P_cons (hd_pat, tl_pat) ->
-      parens (separate space [doc_pat ctx in_match_bv hd_pat; string "::"; doc_pat ctx in_match_bv tl_pat])
+      parens
+        (separate space
+           [doc_pat ctx in_match_bv hd_pat (typ_of_pat hd_pat); string "::"; doc_pat ctx in_match_bv tl_pat typ]
+        )
   | _ -> failwith ("Doc Pattern " ^ string_of_pat_con pat ^ " " ^ string_of_pat pat ^ " not translatable yet.")
 
 and doc_vector_concat ctx pats =
@@ -585,8 +627,17 @@ and doc_vector_concat ctx pats =
   in
   brackets (separate_map comma doc_part pats)
 
-let doc_pat_typ_ascription ctx env (P_aux (p, (l, annot)) as pat) =
-  match p with P_typ (ptyp, p) -> Some (doc_typ ctx env ptyp) | _ -> None
+let doc_pat_typ_ascription ctx env (P_aux (p, (l, annot)) as pat) exp_typ =
+  match p with
+  | P_typ (ptyp, p) ->
+      let new_vars, typ = Deptype_targets.unfold_exists_typ (fun _ -> ()) env ~instantiated_type:exp_typ ptyp in
+      let ctx =
+        KidSet.fold
+          (fun kid ctx -> add_single_kid_id_rename ctx (Id_aux (Id "_lean_wildcard", Parse_ast.Generated l)) kid)
+          new_vars ctx
+      in
+      (Some (doc_typ ctx env typ), p)
+  | _ -> (None, pat)
 
 (* Copied from the Coq PP *)
 let rebind_cast_pattern_vars pat typ exp =
@@ -622,9 +673,12 @@ let wrap_with_pure (needs_return : bool) ?(with_parens = false) (d : document) =
 let wrap_with_left_arrow (needs_left_arrow : bool) (d : document) =
   if needs_left_arrow then parens (nest 2 (flow space [leftarrow; d])) else d
 
-let wrap_with_do (with_arrow : bool) (needs_return : bool) (d : document) =
-  let ar_do = if with_arrow then string "← do" else string "do" in
-  if needs_return then parens (ifflat (ar_do ^^ space ^^ d) (nest 2 (flow hardline [ar_do; d]))) else d
+(* We might be able to drop the extra parentheses with the new do-elaborator *)
+let wrap_with_do ?(indent = true) (with_arrow : bool) (needs_return : bool) (d : document) =
+  let ar_do, ar_end = if with_arrow then (string "← (do", rparen) else (string "do", empty) in
+  if needs_return then
+    parens (ifflat (ar_do ^^ space ^^ d ^^ ar_end) (nest (if indent then 2 else 0) (flow hardline [ar_do; d ^^ ar_end])))
+  else d
 
 let get_fn_implicits (Typ_aux (t, _)) : bool list =
   let arg_implicit arg =
@@ -633,6 +687,18 @@ let get_fn_implicits (Typ_aux (t, _)) : bool list =
     | _ -> false
   in
   match t with Typ_fn (args, cod) -> List.map arg_implicit args | _ -> []
+
+(* Given a function type and the type annotation for an application of that function, provide the
+   types of the arguments with the function's type parameters filled in by the instantiation that
+   the type checker found (as opposed to the subtype that the type checker might have found for
+   the argument during inference). *)
+
+let get_arg_types env (Typ_aux (t, _)) l annot =
+  let inst = Type_check.get_instantiations annot in
+  match (t, inst) with
+  | Typ_fn (args, _), Some inst -> List.map (Type_check.subst_unifiers inst) args
+  | _, None -> raise (Reporting.err_unreachable l __POS__ "Function has no instantiation")
+  | _, _ -> raise (Reporting.err_unreachable l __POS__ "Function not a function type")
 
 let rec is_bitvector_pattern (P_aux (pat, _)) =
   match pat with P_vector _ | P_vector_concat _ -> true | P_as (pat, _) -> is_bitvector_pattern pat | _ -> false
@@ -731,12 +797,37 @@ let prepend_monad ctx exp doc =
 
 let match_or_match_bv (is_match_bv : bool) brs = if is_match_bv then "match_bv " else "match "
 
-let rec doc_match_clause (is_bv : bool) (as_monadic : bool) ctx (Pat_aux (cl, l) as p) =
+(* Add type hints for expressions that are matched on so that Lean coerces bitvectors to a useful
+   type that it can cope with.  For example, x[(i+1)..i] has type bitvector(((('_#i + 1) - '_#i) + 1)),
+   but Lean needs to know to coerce it to BitVec 2; it won't coerce to the type in the patterns
+   automatically. *)
+
+let add_bitvector_type_hint env typ pp_discr =
+  let rec aux (Typ_aux (typ, _)) =
+    match typ with
+    | Typ_app (id, [A_aux (A_nexp size, _)]) when Id.compare id (mk_id "bitvector") == 0 -> (
+        match Type_check.solve_unique env size with
+        | Some size -> Some (string "BitVec " ^^ doc_big_int size)
+        | None -> None
+      )
+    | Typ_tuple typs ->
+        let docs = List.map aux typs in
+        if List.exists Option.is_some docs then
+          Some (parens (separate_map (string " × ") (Option.value ~default:underscore) docs))
+        else None
+    | _ -> None
+  in
+  match aux (Env.expand_synonyms env typ) with
+  (* parens are needed to avoid clashes with Lean's syntax for pattern equality proofs *)
+  | Some doc -> parens (pp_discr ^^ string " : " ^^ doc)
+  | None -> pp_discr
+
+let rec doc_match_clause (is_bv : bool) (as_monadic : bool) ctx (Pat_aux (cl, l) as p) typ =
   match cl with
   | Pat_exp (pat, branch) ->
       group
         (nest 2
-           (string "| " ^^ doc_pat ctx is_bv pat ^^ string " =>"
+           (string "| " ^^ doc_pat ctx is_bv pat typ ^^ string " =>"
            ^^ string (if is_bv && as_monadic then " do" else "")
            ^^ break 1 ^^ wrap_exp as_monadic ctx branch
            )
@@ -744,7 +835,7 @@ let rec doc_match_clause (is_bv : bool) (as_monadic : bool) ctx (Pat_aux (cl, l)
   | Pat_when (pat, when_, branch) when is_bv ->
       group
         (nest 2
-           (string "| " ^^ doc_pat ctx is_bv pat ^^ string " if " ^^ doc_exp false ctx when_ ^^ string " =>"
+           (string "| " ^^ doc_pat ctx is_bv pat typ ^^ string " if " ^^ doc_exp false ctx when_ ^^ string " =>"
            ^^ string (if is_bv && as_monadic then " do" else "")
            ^^ break 1 ^^ wrap_exp as_monadic ctx branch
            )
@@ -752,7 +843,7 @@ let rec doc_match_clause (is_bv : bool) (as_monadic : bool) ctx (Pat_aux (cl, l)
   | Pat_when (pat, when_, branch) ->
       failwith ("The Lean backend does not support 'when' clauses in patterns:\n" ^ string_of_pexp p)
 
-and wrap_exp as_monadic ctx e =
+and wrap_exp ?(indent = true) as_monadic ctx e =
   let with_arrow = not as_monadic in
   let d = doc_exp as_monadic ctx e in
   match e with
@@ -761,7 +852,7 @@ and wrap_exp as_monadic ctx e =
       | E_typ (_, e) when has_effect e -> wrap_with_do with_arrow true d
       | E_typ (_, e) when has_early_return e -> parens d
       | E_let _ | E_internal_plet _ | E_if _ | E_match _ | E_var _ | E_block _ ->
-          if has_effect e then wrap_with_do with_arrow true d else parens d
+          if has_effect e then wrap_with_do with_arrow ~indent true d else parens d
       | _ when has_loop e -> wrap_with_do with_arrow true d
       | _ -> d
     )
@@ -836,28 +927,67 @@ and doc_loop l as_monadic ctx loop_kind args =
       let full_loop = prefix 2 1 loop_head loop_body in
       separate hardline [vars_dec_pp; full_loop; loop_footer; wrap_with_pure as_monadic vars_pp]
 
+(* TODO: more dependent type support: at the moment it only really adds dependent pairs for
+   constructor/function arguments, so we should extend it to other points where we might need
+   to communicate size information, such as values returned by functions or embedded in tuples. *)
+
 and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
   let env = env_of_tannot annot in
-  let d_of_arg ?(with_arrow = true) ctx arg =
+  let d_of_arg_with_typ ?(with_arrow = true) ctx (E_aux (_, lannot) as arg) arg_typ =
+    (* First, do we need to make a dependent pair? *)
+    let add_dep_pair add_parens d =
+      let kids_to_print, arg_typ = Deptype_targets.relevant_type_vars env arg_typ in
+      (* Look for concrete values for existentially bound integer type variables by unififcation with
+           the inferred type for the expression. *)
+      let found_kids =
+        let goals = KidSet.of_list (List.map kopt_kid kids_to_print) in
+        (*          debug ctxt (lazy ("Looking for " ^ String.concat ", " (List.map string_of_kid (KidSet.elements goals))));*)
+        if KidSet.is_empty goals then KBindings.empty
+        else (
+          try
+            let kmap = Type_check.unify (typ_loc arg_typ) env goals arg_typ (typ_of arg) in
+            KBindings.filter_map
+              (fun kid v -> match v with A_aux (A_nexp (Nexp_aux (Nexp_constant c, _)), _) -> Some c | _ -> None)
+              kmap
+          with _ -> KBindings.empty (* TODO: if the backend gets a debug mode, warn about this *)
+        )
+      in
+      let pp_ex_kopt kopt =
+        match KBindings.find_opt (kopt_kid kopt) found_kids with Some c -> doc_big_int c | None -> underscore
+      in
+      match kids_to_print with
+      | [] -> if add_parens then parens d else d
+      | _ :: _ -> string "⟨" ^^ separate_map (string ", ") pp_ex_kopt kids_to_print ^^ string ", " ^^ d ^^ string "⟩"
+    in
+
     let wrap, arg_monadic =
       match arg with
       | E_aux (arg', _) -> (
           match arg' with
           | E_typ (_, e) when has_effect e -> ((fun x -> wrap_with_do with_arrow true x), true)
-          | E_typ (_, e) when has_early_return e -> (parens, false)
+          | E_typ (_, e) when has_early_return e -> (add_dep_pair true, false)
           | E_let _ | E_internal_plet _ | E_if _ | E_match _ | E_var _ | E_block _ ->
-              if has_effect arg then ((fun x -> wrap_with_do with_arrow true x), true) else (parens, false)
+              if has_effect arg then ((fun x -> wrap_with_do with_arrow true x), true) else (add_dep_pair true, false)
           | _ when has_loop arg -> ((fun x -> wrap_with_do with_arrow true x), true)
-          | _ -> ((fun x -> x), not with_arrow) (* for [sailTryCatch] the argument should be a computation *)
+          | _ -> (add_dep_pair false, not with_arrow) (* for [sailTryCatch] the argument should be a computation *)
         )
     in
     wrap (doc_exp arg_monadic ctx arg)
   in
+
+  let d_of_arg ?(with_arrow = true) ctx exp = d_of_arg_with_typ ~with_arrow ctx exp (typ_of exp) in
+
   let d_of_field (FE_aux (FE_fexp (field, e), _) as fexp) = doc_fexp (has_effect e) ctx fexp in
   match e with
   | E_id id ->
       if Env.is_register id env then wrap_with_left_arrow (not as_monadic) (string "readReg " ^^ doc_id_ctor ctx id)
-      else wrap_with_pure as_monadic (doc_id_ctor ~ren_ctor:true ctx id)
+      else (
+        match typ_of full_exp with
+        | Typ_aux (Typ_id enum_id, _) when Type_check.is_enum_member id env && Env.bound_typ_id env id ->
+            (* The enum member has the same name as a type that is in scope, so qualify it in Lean *)
+            wrap_with_pure as_monadic (doc_id_typ_ctor ctx env enum_id ^^ dot ^^ doc_id_ctor ctx id)
+        | _ -> wrap_with_pure as_monadic (doc_id_ctor ~ren_ctor:true ctx id)
+      )
   | E_lit l -> wrap_with_pure as_monadic (doc_lit ~width:true l)
   | E_app (Id_aux (Id "None", _), _) -> wrap_with_pure as_monadic (string "none")
   | E_app (Id_aux (Id "Some", _), args) ->
@@ -938,17 +1068,19 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
   (* Preserve short-circuiting; merely putting an arrow on the rhs would lift it out *)
   | E_app (Id_aux (((And_bool | Or_bool) as f), _), [lhs; rhs]) when has_effect rhs ->
       let op = match f with And_bool -> "<&&>" | _ -> "<||>" in
-      let arrow sub = if as_monadic then sub else parens (leftarrow ^^ parens sub) in
+      let arrow sub = if as_monadic then sub else leftarrow ^^ parens sub in
       let d_rhs = wrap_with_do false true (doc_exp true ctx rhs) in
-      arrow (d_of_arg ~with_arrow:false ctx lhs ^^ space ^^ string op ^^ space ^^ d_rhs)
+      parens (arrow (d_of_arg ~with_arrow:false ctx lhs ^^ space ^^ string op ^^ space ^^ d_rhs))
   | E_app (f, args) -> (
       let _, f_typ = Env.get_val_spec f env in
+      let _, f_typ' = if Env.is_union_constructor f env then Env.get_union_id f env else Env.get_val_spec f env in
       let implicits = get_fn_implicits f_typ in
       let arg_names = Bindings.find_opt f ctx.global.fun_args in
       let arg_names = Option.value ~default:[] arg_names in
       let extern_id = if Env.is_extern f env "lean" then Some (Env.get_extern f env "lean") else None in
       let d_id = Option.fold ~some:string ~none:(doc_id_ctor ~ren_ctor:true ctx f) extern_id in
-      let d_args = List.map (d_of_arg ctx) args in
+      let arg_typs = get_arg_types env f_typ' l annot in
+      let d_args = List.map2 (d_of_arg_with_typ ctx) args arg_typs in
       let d_imargs = doc_implicit_args arg_names implicits d_args in
       let d_args = List.map snd (List.filter (fun x -> not (fst x)) (List.combine implicits d_args)) in
       let fn_monadic = not (Effects.function_is_pure f ctx.global.effect_info) in
@@ -983,19 +1115,20 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
   | E_tuple es -> wrap_with_pure as_monadic (parens (separate_map (comma ^^ space) (d_of_arg ctx) es))
   | E_let (lpat, lexp, e') | E_internal_plet (lpat, lexp, e') ->
       let has_loop = has_loop lexp in
-      let is_arrow_do = match e with E_let _ when not has_loop -> false | _ -> true in
-      let id_typ = doc_pat ctx false lpat in
-      let typ_ascription = doc_pat_typ_ascription ctx env lpat in
+      let typ_ascription, lpat = doc_pat_typ_ascription ctx env lpat (typ_of lexp) in
+      let id_typ = doc_pat ctx false lpat (typ_of_pat lpat) in
       let ctx = update_ctx_pat ctx lpat in
       let pp_let_line_f l = group (nest 2 (flow (break 1) l)) in
       let pp_let_line =
-        if has_effect lexp || has_loop then
-          if is_unit (typ_of lexp) && is_anonymous_pat lpat then doc_exp true ctx lexp
+        if has_effect lexp || has_loop then (
+          (* The legacy do-elaborator won't push the unit type inside an if; we can remove this once
+             we can use the new do-elaborator. *)
+          let need_legacy_workaround = match lexp with E_aux ((E_if _ | E_match _), _) -> true | _ -> false in
+          if is_unit (typ_of lexp) && is_anonymous_pat lpat && not need_legacy_workaround then doc_exp true ctx lexp
           else (
-            match (is_arrow_do, typ_ascription) with
-            | true, None -> pp_let_line_f [separate space [string "let"; id_typ; leftarrowdo]; doc_exp true ctx lexp]
-            | false, None -> pp_let_line_f [separate space [string "let"; id_typ; leftarrow]; doc_exp true ctx lexp]
-            | true, Some asc ->
+            match typ_ascription with
+            | None -> pp_let_line_f [separate space [string "let"; id_typ; leftarrowdo]; doc_exp true ctx lexp]
+            | Some asc ->
                 pp_let_line_f
                   ([
                      separate space [string "let"; id_typ; leftarrow; string "(("; string "do"];
@@ -1006,18 +1139,8 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
                   @ prepend_monad ctx lexp asc
                   @ [string ")"]
                   )
-            | false, Some asc ->
-                pp_let_line_f
-                  ([
-                     separate space [string "let"; id_typ; leftarrow; string "(("];
-                     doc_exp true ctx lexp;
-                     string ")";
-                     colon;
-                   ]
-                  @ prepend_monad ctx lexp asc
-                  @ [string ")"]
-                  )
           )
+        )
         else (
           match typ_ascription with
           | Some asc ->
@@ -1035,17 +1158,21 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
       wrap_with_pure as_monadic (doc_exp false ctx exp ^^ dot ^^ doc_id_ctor ctx id)
   | E_struct_update (exp, fexps) ->
       let args = List.map d_of_field fexps in
-      (* TODO *)
       wrap_with_pure as_monadic
-        (braces (space ^^ doc_exp false ctx exp ^^ string " with " ^^ separate (comma ^^ space) args ^^ space))
+        (group
+           (braces
+              (space ^^ doc_exp false ctx exp ^^ string " with " ^^ align (separate (comma ^^ break 1) args) ^^ space)
+           )
+        )
   | E_match (discr, brs) ->
       let is_match_bv = is_match_bv brs in
       let as_monadic' =
         List.exists (fun x -> effectful (effect_of_annot (match x with Pat_aux (_, (_, annot)) -> annot))) brs
         || as_monadic
       in
-      let cases = separate_map hardline (doc_match_clause is_match_bv as_monadic' ctx) brs in
-      string (match_or_match_bv is_match_bv brs) ^^ d_of_arg ctx discr ^^ string " with" ^^ hardline ^^ cases
+      let cases = separate_map hardline (fun p -> doc_match_clause is_match_bv as_monadic' ctx p (typ_of discr)) brs in
+      let pp_discr = add_bitvector_type_hint (env_of discr) (typ_of discr) (d_of_arg ctx discr) in
+      string (match_or_match_bv is_match_bv brs) ^^ pp_discr ^^ string " with" ^^ hardline ^^ cases
   | E_assign ((LE_aux (le_act, tannot) as le), e) ->
       wrap_with_left_arrow (not as_monadic)
         ( match le_act with
@@ -1055,11 +1182,13 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
         )
   | E_if (i, t, e) ->
       let statements_monadic = as_monadic || has_effect t || has_effect e in
+      (* Prevent if-then-else-if ladders from becoming staircases *)
+      let else_indent, else_indent_len = match e with E_aux (E_if _, _) -> (false, 0) | _ -> (true, 2) in
       nest 2 (string "if (" ^^ nest 1 (d_of_arg ctx i) ^^ string " : Bool)")
       ^^ hardline
       ^^ prefix 2 1 (string "then") (wrap_exp statements_monadic ctx t)
       ^^ hardline
-      ^^ prefix 2 1 (string "else") (wrap_exp statements_monadic ctx e)
+      ^^ prefix else_indent_len 1 (string "else") (wrap_exp ~indent:else_indent statements_monadic ctx e)
       |> wrap_with_left_arrow (statements_monadic && not as_monadic)
   | E_ref id -> parens (string ".Reg " ^^ doc_id_ctor ctx id)
   | E_exit _ -> string "throw Error.Exit"
@@ -1067,7 +1196,7 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
       let arrow = if as_monadic then empty else leftarrow in
       arrow ^^ string "sailThrow " ^^ parens (doc_exp false ctx e)
   | E_try (e, cases) ->
-      let x = E_aux (E_id (Id_aux (Id "the_exception", Unknown)), (Unknown, annot)) in
+      let x = E_aux (E_id (Id_aux (Id "the_exception", Unknown)), (Unknown, mk_tannot env exc_typ)) in
       let cases = nest 2 (doc_exp true ctx (E_aux (E_match (x, cases), (Unknown, annot)))) in
       let try_catch = if has_early_return e then string "sailTryCatchE " else string "sailTryCatch " in
       let arrow = if as_monadic then empty else leftarrow in
@@ -1083,8 +1212,9 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
   | _ -> failwith ("Expression " ^ string_of_exp_con full_exp ^ " " ^ string_of_exp full_exp ^ " not translatable yet.")
 
 and doc_fexp with_arrow ctx (FE_aux (FE_fexp (field, e), _)) =
-  let arrow = if with_arrow then leftarrow ^^ space else empty in
-  doc_id_ctor ctx field ^^ string " := " ^^ arrow ^^ nest 2 (doc_exp with_arrow ctx e)
+  let arrow, final = if with_arrow then (leftarrow ^^ space ^^ string "(do ", rparen) else (empty, empty) in
+  doc_id_ctor ctx field ^^ string " := " ^^ arrow
+  ^^ nest 2 (group (ifflat empty hardline ^^ doc_exp with_arrow ctx e ^^ final))
 
 let doc_binder ctx env i t =
   let parenthesizer =
@@ -1276,7 +1406,7 @@ let string_of_type_def_con (TD_aux (td, _)) =
 
 let doc_typdef ctx (TD_aux (td, tannot) as full_typdef) =
   match td with
-  | TD_enum (id, members, _) ->
+  | TD_enum (id, members) ->
       let ids = List.map fst members in
       let ids = List.map (doc_id_ctor ctx) ids in
       let ids = List.map (fun i -> space ^^ pipe ^^ space ^^ i) ids in
@@ -1290,7 +1420,7 @@ let doc_typdef ctx (TD_aux (td, tannot) as full_typdef) =
         ^^ enums_doc ^^ hardline ^^ string "deriving" ^^ space ^^ separate comma_sp derivers ^^ hardline
         ^^ string "open" ^^ space ^^ id
         )
-  | TD_record (id, tq, fields, _) ->
+  | TD_record (id, tq, fields) ->
       let fields = List.map (doc_typ_id ctx ctx.env) fields in
       let fields_doc = separate hardline fields in
       let rectyp = doc_typ_quant_relevant ctx tq in
@@ -1373,43 +1503,45 @@ let doc_val ctx pat exp =
   in
   let typpp = match pat_typ with None -> empty | Some typ -> space ^^ colon ^^ space ^^ doc_typ ctx ctx.env typ in
   let idpp = doc_id_ctor ctx id in
+  let ctx = { ctx with in_sail_monad = has_effect exp } in
   let base_pp =
-    if has_effect exp then string "unwrapValue" ^^ space ^^ parens (doc_exp true ctx exp) else doc_exp false ctx exp
+    if ctx.in_sail_monad then string "unwrapValue" ^^ space ^^ parens (string "do" ^/^ doc_exp true ctx exp)
+    else doc_exp false ctx exp
   in
   (global, nest 2 (group (string "def" ^^ space ^^ idpp ^^ typpp ^^ space ^^ coloneq ^/^ base_pp)))
 
 let should_print_function_def def =
   match def with
-  | DEF_aux (DEF_fundef fdef, dannot) -> not (Env.is_extern (id_of_fundef fdef) dannot.env "lean")
-  | DEF_aux (DEF_let (pat, exp), _) -> true
+  | Def_aux (Def_fundef fdef, dannot) -> not (Env.is_extern (id_of_fundef fdef) dannot.env "lean")
+  | Def_aux (Def_let (pat, exp), _) -> true
   | _ -> false
 
 let rec doc_defs_rec ctx defs types (former_funcs : document list) (docdefs : document) =
   match defs with
   | [] -> (types, former_funcs @ [docdefs])
-  | DEF_aux (DEF_fundef fdef, dannot) :: defs' ->
+  | Def_aux (Def_fundef fdef, dannot) :: defs' ->
       let env = dannot.env in
       let pp_f =
         if Env.is_extern (id_of_fundef fdef) env "lean" then docdefs
         else docdefs ^^ group (doc_fundef ctx fdef) ^/^ hardline
       in
       doc_defs_rec ctx defs' types former_funcs pp_f
-  | DEF_aux (DEF_internal_mutrec fdefs, dannot) :: defs' ->
+  | Def_aux (Def_internal_mutrec fdefs, dannot) :: defs' ->
       let funs = separate_map hardline (fun fdef -> doc_fundef ctx fdef) fdefs in
       let res = string "mutual" ^^ hardline ^^ funs ^^ hardline ^^ string "end" ^^ hardline in
       doc_defs_rec ctx defs' types former_funcs (docdefs ^^ hardline ^^ res ^^ hardline)
-  | DEF_aux (DEF_type tdef, _) :: defs' when List.mem (string_of_id (id_of_type_def tdef)) !opt_extern_types ->
+  | Def_aux (Def_type tdef, _) :: defs' when List.mem (string_of_id (id_of_type_def tdef)) !opt_extern_types ->
       doc_defs_rec ctx defs' types former_funcs docdefs
-  | DEF_aux (DEF_type tdef, _) :: defs' ->
+  | Def_aux (Def_type tdef, _) :: defs' ->
       doc_defs_rec ctx defs' (types ^^ group (doc_typdef ctx tdef) ^/^ hardline) former_funcs docdefs
-  | DEF_aux (DEF_let (pat, exp), _) :: defs' ->
+  | Def_aux (Def_let (pat, exp), _) :: defs' ->
       let global, pp_val = doc_val ctx pat exp in
       let ctx = { ctx with global } in
       doc_defs_rec ctx defs' types former_funcs (docdefs ^^ group pp_val ^/^ hardline)
-  | DEF_aux (DEF_pragma ("include_start", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("file_start", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("include_end", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("file_end", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("include_start", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("file_start", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("include_end", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("file_end", Pragma_line (file, _)), _) :: defs'
     when Filename.check_suffix file ".sail" ->
       if docdefs = empty then doc_defs_rec ctx defs' types former_funcs docdefs
       else doc_defs_rec ctx defs' types (former_funcs @ [docdefs]) empty
@@ -1435,14 +1567,14 @@ let rec collect_imports_rec (cg : Callgraph.callgraph) (defs : (tannot, env) def
     (accs : IntSet.t list) (acc : IntSet.t) (idx : int) (nonempty_print : bool) : IntSet.t list =
   match defs with
   | [] -> accs @ [acc]
-  | (DEF_aux ((DEF_fundef _ | DEF_internal_mutrec _ | DEF_let _), _) as d) :: defs' ->
+  | (Def_aux ((Def_fundef _ | Def_internal_mutrec _ | Def_let _), _) as d) :: defs' ->
       let map, acc = add_def_to_map_and_ref_set cg map acc idx d in
       collect_imports_rec cg defs' map accs acc idx true
-  | DEF_aux (DEF_type tdef, _) :: defs' -> collect_imports_rec cg defs' map accs acc idx nonempty_print
-  | DEF_aux (DEF_pragma ("include_start", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("file_start", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("include_end", Pragma_line (file, _)), _) :: defs'
-  | DEF_aux (DEF_pragma ("file_end", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_type tdef, _) :: defs' -> collect_imports_rec cg defs' map accs acc idx nonempty_print
+  | Def_aux (Def_pragma ("include_start", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("file_start", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("include_end", Pragma_line (file, _)), _) :: defs'
+  | Def_aux (Def_pragma ("file_end", Pragma_line (file, _)), _) :: defs'
     when Filename.check_suffix file ".sail" ->
       if not nonempty_print then collect_imports_rec cg defs' map accs acc idx nonempty_print
       else collect_imports_rec cg defs' map (accs @ [acc]) IntSet.empty (idx + 1) false
@@ -1457,8 +1589,8 @@ let collect_imports (cg : Callgraph.callgraph) (defs : (tannot, env) def list) =
 let rec remove_imports (defs : (Libsail.Type_check.tannot, Libsail.Type_check.env) def list) depth =
   match defs with
   | [] -> []
-  | DEF_aux (DEF_pragma ("include_start", _), _) :: ds -> remove_imports ds (depth + 1)
-  | DEF_aux (DEF_pragma ("include_end", _), _) :: ds -> remove_imports ds (depth - 1)
+  | Def_aux (Def_pragma ("include_start", _), _) :: ds -> remove_imports ds (depth + 1)
+  | Def_aux (Def_pragma ("include_end", _), _) :: ds -> remove_imports ds (depth - 1)
   | d :: ds -> if depth > 0 then remove_imports ds depth else d :: remove_imports ds depth
 
 let add_reg_typ typ_map (typ, id, _) =
@@ -1509,7 +1641,7 @@ let doc_reg_info env global registers =
 let doc_monad_abbrev ~version defs =
   let find_exc_typ defs =
     let is_exc_typ_def = function
-      | DEF_aux (DEF_type td, _) -> string_of_id (id_of_type_def td) = "exception"
+      | Def_aux (Def_type td, _) -> string_of_id (id_of_type_def td) = "exception"
       | _ -> false
     in
     if List.exists is_exc_typ_def defs then empty else string "abbrev exception := Unit\n"
@@ -1627,9 +1759,9 @@ let main_function_stub effect_info has_registers =
     )
 
 let populate_fun_args defs =
-  let add_args args (DEF_aux (d, _)) =
+  let add_args args (Def_aux (d, _)) =
     match d with
-    | DEF_fundef (FD_aux (FD_function (_, _, [FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (P_aux (p, _), _), _)), _)]), _))
+    | Def_fundef (FD_aux (FD_function (_, _, [FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (P_aux (p, _), _), _)), _)]), _))
       -> (
         match p with
         | P_tuple ps ->
@@ -1652,12 +1784,12 @@ let populate_fun_args defs =
 let rec collect_import_files_aux defs file_stack last_namespace ret =
   match defs with
   | [] -> ret
-  | DEF_aux (DEF_pragma ("include_start", Pragma_line (file, _)), _) :: ds
-  | DEF_aux (DEF_pragma ("file_start", Pragma_line (file, _)), _) :: ds
+  | Def_aux (Def_pragma ("include_start", Pragma_line (file, _)), _) :: ds
+  | Def_aux (Def_pragma ("file_start", Pragma_line (file, _)), _) :: ds
     when Filename.check_suffix file ".sail" ->
       collect_import_files_aux ds (file :: file_stack) last_namespace ret
-  | DEF_aux (DEF_pragma ("include_end", Pragma_line (file, _)), _) :: ds
-  | DEF_aux (DEF_pragma ("file_end", Pragma_line (file, _)), _) :: ds
+  | Def_aux (Def_pragma ("include_end", Pragma_line (file, _)), _) :: ds
+  | Def_aux (Def_pragma ("file_end", Pragma_line (file, _)), _) :: ds
     when Filename.check_suffix file ".sail" -> (
       match file_stack with
       | f :: fs -> collect_import_files_aux ds fs last_namespace ret
