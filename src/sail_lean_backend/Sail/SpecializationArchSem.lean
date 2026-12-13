@@ -44,7 +44,7 @@ abbrev sail_mem_read (req : Mem_request n nt Arch.addr_size Arch.addr_space Arch
   PreSail.sail_mem_read req
 
 def sail_mem_write (req : Mem_request n nt Arch.addr_size Arch.addr_space Arch.mem_acc) (valueBytes : Vector (BitVec 8) n) (tags : Vector Bool nt) :
-    SailM (Result (Option Bool) Arch.abort) := do
+    SailM (Result Unit Arch.abort) := do
   PreSail.sail_mem_write req valueBytes tags
 
 abbrev sail_sys_reg_read (id : Arch.sys_reg_id) (r : RegisterRef α) : SailM α :=
