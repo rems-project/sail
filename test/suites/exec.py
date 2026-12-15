@@ -291,6 +291,7 @@ class ExecLemMwordsTests(ExecLemTests):
         "tuple_tuple_lexp.sail": "BUG: letbind_effects has name capturing problems",
         "type_fns.sail": "type information propagation required",
         "type_if_bits.sail": "horrible example, check again after fixing other type-level size information issues",
+        "variant_general.sail": "recursive functions on lists of bitvectors of any length are outside the scope of monomorphisation",
         "vector_example.sail": "currently outside scope of monomorphisation",
         "zero_length_bv.sail": "zero length bitvectors not supported by Lem",
     }

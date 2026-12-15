@@ -36,6 +36,7 @@ skip_tests = {
     "const_prop_mut_rec",  # loops
     "register_tuples",
     "top_let_bind",
+    "variant_general",  # verilator: wrong element type for a queue of bitvectors
     "extend_sbits",  # unsupported builtins
     "bits_int_add",  # bits plus integer is not truncated to a variable length
 }
