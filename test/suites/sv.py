@@ -35,6 +35,7 @@ skip_tests = {
     "const_prop_mut_rec",  # loops
     "register_tuples",
     "get_slice_int", # verilator bug?
+    "variant_general",  # verilator: wrong element type for a queue of bitvectors
 }
 
 
