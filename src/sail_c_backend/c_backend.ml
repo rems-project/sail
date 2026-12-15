@@ -194,18 +194,7 @@ let c_switch ?(default = false) cond cases =
       ^^ (if default then hardline ^^ string "default" ^^ colon ^^ space ^^ string "break" ^^ semi else empty)
       ^^ hardline ^^ rbrace
 
-(* Small wrapper functions. [Wrap_call (f, perm)] is a function whose body
-   is only a call to [f], with the parameters as arguments in some order,
-   for example [zero_extend(m, v) = sail_zero_extend(v, m)]. [perm] gives
-   the parameter index for each argument of [f]. [Wrap_param i] is a
-   function that returns its parameter [i], for example [__id(x) = x].
-   [Wrap_cmp (cmp, conv, i, j)] is a function whose body is
-   [cmp(conv(x_i), conv(x_j))], for example
-   [operator <=_u(x, y) = unsigned(x) <= unsigned(y)]. *)
-type call_wrapper = Wrap_call of id * int list | Wrap_param of int | Wrap_cmp of id * id * int * int
-
-let call_wrappers : call_wrapper Bindings.t ref = ref Bindings.empty
-
+(* Find the small wrapper functions in [ast]. See [Jib_compile.call_wrapper]. *)
 let find_call_wrappers ast =
   let rec pat_id (P_aux (p, _)) =
     match p with P_id id -> Some id | P_typ (_, p) | P_var (p, _) -> pat_id p | _ -> None
@@ -214,9 +203,8 @@ let find_call_wrappers ast =
   let rec call (E_aux (e, _)) =
     match e with E_app (f, args) -> Some (f, args) | E_typ (_, e) | E_block [e] -> call e | _ -> None
   in
-  call_wrappers := Bindings.empty;
-  List.iter
-    (function
+  List.fold_left
+    (fun wrappers -> function
       | Def_aux
           ( Def_fundef (FD_aux (FD_function (_, _, [FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, body), _)), _)]), _)),
             _
@@ -241,22 +229,23 @@ let find_call_wrappers ast =
             | _ -> None
           in
           match (call body, Option.bind (exp_id body) index) with
-          | _, Some i -> call_wrappers := Bindings.add id (Wrap_param i) !call_wrappers
+          | _, Some i -> Bindings.add id (Wrap_param i) wrappers
           | Some (cmp, [a; b]), _ when Option.is_some (conv_param a) && Option.is_some (conv_param b) -> (
               match (conv_param a, conv_param b) with
               | Some (conv, i), Some (conv', j) when Id.compare conv conv' = 0 ->
-                  call_wrappers := Bindings.add id (Wrap_cmp (cmp, conv, i, j)) !call_wrappers
-              | _ -> ()
+                  Bindings.add id (Wrap_cmp (cmp, conv, i, j)) wrappers
+              | _ -> wrappers
             )
           | Some (f, args), _ when Id.compare f id <> 0 ->
               let perm = List.map (fun a -> Option.bind (exp_id a) index) args in
               if List.for_all Option.is_some perm then
-                call_wrappers := Bindings.add id (Wrap_call (f, List.map Option.get perm)) !call_wrappers
-          | _ -> ()
+                Bindings.add id (Wrap_call (f, List.map Option.get perm)) wrappers
+              else wrappers
+          | _ -> wrappers
         )
-      | _ -> ()
+      | _ -> wrappers
       )
-    ast.Ast_defs.defs
+    Bindings.empty ast.Ast_defs.defs
 
 module C_config (Opts : sig
   val branch_coverage : out_channel option
@@ -666,7 +655,7 @@ end) : CONFIG = struct
         | Some aexp -> aexp
         | None -> (
             (* For a wrapper of an extern, try the peepholes of the extern. *)
-            match Bindings.find_opt id !call_wrappers with
+            match Bindings.find_opt id ctx.call_wrappers with
             | Some (Wrap_param i) when i < List.length args -> (
                 match c_aval ctx (List.nth args i) with AV_cval (v, _) -> AE_val (AV_cval (v, typ)) | _ -> no_change
               )
@@ -2654,7 +2643,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let preserve_types = Config.preserve_types
     end))
     in
-    let ctx = initial_ctx env effect_info in
+    let ctx = { (initial_ctx env effect_info) with call_wrappers = find_call_wrappers ast } in
     Jibc.compile_ast ctx ast
 
   let rec c_ast_registers ~early = function
@@ -2832,7 +2821,6 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
 
   let compile_ast env effect_info basename ast =
     try
-      find_call_wrappers ast;
       let cdefs, ctx = jib_of_ast env effect_info ast in
       (* let cdefs', _ = Jib_optimize.remove_tuples cdefs ctx in *)
       let cdefs = insert_heap_returns ctx Bindings.empty cdefs in
