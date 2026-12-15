@@ -75,6 +75,10 @@ val liftR : forall 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_en
   monad 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'e ->
   monadR 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'r 'e
 let liftR (MonadWrap m) = MonadWrap (Sail2_state_monad.liftRS m)
+val try_catchR : forall 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'r 'e1 'e2.
+  monadR 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'r 'e1 ->
+  ('e1 -> monadR 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'r 'e2) ->
+  monadR 'abort 'barrier 'cache_op 'exn 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr 'addr_space 'regval 'a 'r 'e2
 let try_catchR (MonadWrap m) h = MonadWrap (Sail2_state_monad.try_catchRS m (fun v -> match h v with MonadWrap n -> n end))
 
 let inline maybe_fail s e = MonadWrap (Sail2_state_monad.maybe_failS s e)
