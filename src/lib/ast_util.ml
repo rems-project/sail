@@ -1377,16 +1377,6 @@ let val_spec_ids defs =
   in
   IdSet.of_list (vs_ids defs)
 
-let record_ids defs =
-  let rec rec_ids = function
-    | Def_aux (Def_type tds, _) :: defs ->
-        List.filter_map (function TD_aux (TD_record (id, _, _), _) -> Some id | _ -> None) (non_empty_to_list tds)
-        @ rec_ids defs
-    | _ :: defs -> rec_ids defs
-    | [] -> []
-  in
-  IdSet.of_list (rec_ids defs)
-
 let rec get_scattered_union_clauses id = function
   | Def_aux (Def_scattered (SD_aux (SD_unioncl (uid, Tu_aux (tu, _)), _)), def_annot) :: defs when Id.compare id uid = 0
     ->
