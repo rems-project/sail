@@ -130,6 +130,11 @@ let doc_id_ctor ?(ren_ctor = false) ctx (Id_aux (i, _) as id) =
       | Operator x -> string (Util.zencode_string ("op " ^ x))
     )
 
+(* Refer to a type from the Lean core library (e.g. List or Id),
+   qualifying it with [_root_] if a user-defined Sail type of the same
+   name would shadow it. *)
+let lean_core_typ env name = if Env.bound_typ_id env (mk_id name) then string ("_root_." ^ name) else string name
+
 let doc_id_typ_ctor ctx env (Id_aux (i, _) as id) =
   let is_shadowed () = IdSet.mem id ctx.global.defined_functions || not (is_unbound (Env.lookup_id id env)) in
   match i with
@@ -289,7 +294,11 @@ and doc_nconstraint ctx env (NC_aux (nc, _)) =
   | NC_id i -> doc_id_ctor ctx i
   | NC_set (n, vs) ->
       flow (break 1)
-        [string "List.elem"; doc_nexp ctx env n; brackets (separate_map comma_sp (fun x -> string (Z.to_string x)) vs)]
+        [
+          lean_core_typ env "List" ^^ string ".elem";
+          doc_nexp ctx env n;
+          brackets (separate_map comma_sp (fun x -> string (Z.to_string x)) vs);
+        ]
   | NC_var ki -> doc_kid ctx ki
 
 and doc_typ_arg ctx env rel (A_aux (t, _)) =
@@ -323,7 +332,7 @@ and doc_typ ctx env (Typ_aux (t, _) as typ) =
       underscore (* TODO check if the type of implicit arguments can really be always inferred *)
   | Typ_app (Id_aux (Id "option", _), [A_aux (A_typ typ, _)]) -> parens (string "Option " ^^ doc_typ ctx env typ)
   | Typ_app (Id_aux (Id "list", _), args) ->
-      parens (string "List" ^^ space ^^ separate_map space (doc_typ_arg ctx env `Only_relevant) args)
+      parens (lean_core_typ env "List" ^^ space ^^ separate_map space (doc_typ_arg ctx env `Only_relevant) args)
   | Typ_tuple ts -> parens (separate_map (space ^^ string "×" ^^ space) (doc_typ ctx env) ts)
   | Typ_id id -> doc_id_typ_ctor ctx env id
   | Typ_app (Id_aux (Id "range", _), [A_aux (A_nexp low, _); A_aux (A_nexp high, _)]) ->
@@ -793,7 +802,7 @@ let prepend_monad ctx exp doc =
   | true, Some ty -> [string "SailME"; ty; doc]
   | true, None -> [string "SailM"; doc]
   | false, Some ty -> [string "ExceptM"; ty; doc]
-  | false, None -> [string "Id"; doc]
+  | false, None -> [lean_core_typ ctx.env "Id"; doc]
 
 let match_or_match_bv (is_match_bv : bool) brs = if is_match_bv then "match_bv " else "match "
 
@@ -1055,7 +1064,7 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
       let loop_bracket = brackets (separate colon [from_exp_pp; to_exp_pp; step_exp_pp]) ^^ string "i" in
       let loopvar_pp = doc_id_ctor ctx loopvar in
       let body_effect = has_effect body in
-      let enter_monad = if body_effect then empty else string "Id.run" in
+      let enter_monad = if body_effect then empty else lean_core_typ ctx.env "Id" ^^ string ".run" in
       let loop_head =
         flow (break 1) (remove_empties [enter_monad; string "for"; loopvar_pp; string "in"; loop_bracket; string "do"])
       in
@@ -1304,7 +1313,7 @@ let doc_funcl_init global (FCL_aux (FCL_funcl (id, pexp), annot)) =
     match (is_monadic, early_return, has_loop) with
     | true, true, _ -> [string "SailME.run"; string "do"]
     | true, _, _ -> [string "do"]
-    | false, false, true -> [string "Id.run"; string "do"]
+    | false, false, true -> [lean_core_typ env "Id" ^^ string ".run"; string "do"]
     | false, true, _ -> [string "ExceptM.run"; string "do"]
     | _ -> []
   in
@@ -1404,7 +1413,12 @@ let string_of_type_def_con (TD_aux (td, _)) =
   | TD_bitfield _ -> "TD_bitfield"
   | TD_enum _ -> "TD_enum"
 
-let doc_typdef ctx (TD_aux (td, tannot) as full_typdef) =
+(* Print a type definition. Variant and enum types are followed by an
+   [open] declaration, unless [print_open] is false (which is the case
+   when the definition is part of a mutually recursive group, where
+   the [open] must be after the end of the [mutual] block). *)
+let doc_typdef ?(print_open = true) ?(derive_inhabited = true) ctx (TD_aux (td, tannot) as full_typdef) =
+  let doc_open id = if print_open then hardline ^^ string "open" ^^ space ^^ id else empty in
   match td with
   | TD_enum (id, members) ->
       let ids = List.map fst members in
@@ -1417,15 +1431,14 @@ let doc_typdef ctx (TD_aux (td, tannot) as full_typdef) =
       let id = doc_id_ctor ctx id in
       nest 2
         (flow (break 1) [string "inductive"; id; string "where"]
-        ^^ enums_doc ^^ hardline ^^ string "deriving" ^^ space ^^ separate comma_sp derivers ^^ hardline
-        ^^ string "open" ^^ space ^^ id
+        ^^ enums_doc ^^ hardline ^^ string "deriving" ^^ space ^^ separate comma_sp derivers ^^ doc_open id
         )
   | TD_record (id, tq, fields) ->
       let fields = List.map (doc_typ_id ctx ctx.env) fields in
       let fields_doc = separate hardline fields in
       let rectyp = doc_typ_quant_relevant ctx tq in
       let rectyp = List.map (fun d -> parens d) rectyp |> separate space in
-      let derivers = [string "Inhabited"; string "Repr"] in
+      let derivers = if derive_inhabited then [string "Inhabited"; string "Repr"] else [string "Repr"] in
       let derivers = if IdSet.mem id !non_beq_types then derivers else string "BEq" :: derivers in
       doc_typ_quant_in_comment ctx ctx.env tq
       ^^ nest 2
@@ -1468,12 +1481,12 @@ let doc_typdef ctx (TD_aux (td, tannot) as full_typdef) =
       let _ = opens := IdSet.add id !opens in
       let derivers = [string "Repr"] in
       let derivers = if IdSet.mem id !non_beq_types then derivers else string "BEq" :: derivers in
-      let derivers = if List.length ar == 0 then derivers else string "Inhabited" :: derivers in
+      let derivers = if List.length ar == 0 || not derive_inhabited then derivers else string "Inhabited" :: derivers in
       doc_typ_quant_in_comment ctx ctx.env tq
       ^^ nest 2
            (nest 2 (flow space (remove_empties [string "inductive"; doc_id_ctor ctx id; rectyp; string "where"]))
-           ^^ pp_tus ^^ hardline ^^ string "deriving" ^^ space ^^ separate comma_sp derivers ^^ hardline
-           ^^ string "open" ^^ space ^^ doc_id_ctor ctx id
+           ^^ pp_tus ^^ hardline ^^ string "deriving" ^^ space ^^ separate comma_sp derivers
+           ^^ doc_open (doc_id_ctor ctx id)
            )
   | _ -> failwith ("Type definition " ^ string_of_type_def_con full_typdef ^ " not translatable yet.")
 
@@ -1516,6 +1529,45 @@ let should_print_function_def def =
   | Def_aux (Def_let (pat, exp), _) -> true
   | _ -> false
 
+(* Lean's deriving handler for Inhabited can fail for mutually
+   recursive types unless the instances are derived in an order where
+   each type has a constructor (or all its fields) inhabited by types
+   that already have an instance. This function computes such an
+   ordering for the types in a mutually recursive group. *)
+let inhabited_order env tdefs =
+  let group_ids = IdSet.of_list (List.map id_of_type_def tdefs) in
+  (* The types from the group that must be inhabited for a type to be inhabited *)
+  let rec required (Typ_aux (aux, _)) =
+    match aux with
+    | Typ_id id -> if IdSet.mem id group_ids then IdSet.singleton id else IdSet.empty
+    (* Option and List are always inhabited, regardless of their argument *)
+    | Typ_app (Id_aux (Id ("option" | "list"), _), _) -> IdSet.empty
+    | Typ_app (id, args) ->
+        List.fold_left
+          (fun s (A_aux (arg, _)) -> match arg with A_typ typ -> IdSet.union s (required typ) | _ -> s)
+          (if IdSet.mem id group_ids then IdSet.singleton id else IdSet.empty)
+          args
+    | Typ_tuple typs -> List.fold_left (fun s typ -> IdSet.union s (required typ)) IdSet.empty typs
+    | Typ_exist (_, _, typ) -> required typ
+    | _ -> IdSet.empty
+  in
+  let required typ = required (Env.expand_synonyms env typ) in
+  let is_inhabited inhabited (TD_aux (td, _)) =
+    let ok typ = IdSet.subset (required typ) inhabited in
+    match td with
+    | TD_variant (_, _, tus, _) -> List.exists (fun (Tu_aux (Tu_ty_id (typ, _), _)) -> ok typ) tus
+    | TD_record (_, _, fields) -> List.for_all (fun ((_, typ), _) -> ok typ) fields
+    | _ -> true
+  in
+  let rec go inhabited acc remaining =
+    match List.partition (is_inhabited inhabited) remaining with
+    | [], _ -> List.rev acc @ remaining
+    | ready, remaining ->
+        let inhabited = List.fold_left (fun s td -> IdSet.add (id_of_type_def td) s) inhabited ready in
+        go inhabited (List.rev_append ready acc) remaining
+  in
+  go IdSet.empty [] tdefs
+
 let rec doc_defs_rec ctx defs types (former_funcs : document list) (docdefs : document) =
   match defs with
   | [] -> (types, former_funcs @ [docdefs])
@@ -1530,13 +1582,42 @@ let rec doc_defs_rec ctx defs types (former_funcs : document list) (docdefs : do
       let funs = separate_map hardline (fun fdef -> doc_fundef ctx fdef) fdefs in
       let res = string "mutual" ^^ hardline ^^ funs ^^ hardline ^^ string "end" ^^ hardline in
       doc_defs_rec ctx defs' types former_funcs (docdefs ^^ hardline ^^ res ^^ hardline)
-  | Def_aux (Def_type (Non_empty (tdef, [])), _) :: defs'
-    when List.mem (string_of_id (id_of_type_def tdef)) !opt_extern_types ->
-      doc_defs_rec ctx defs' types former_funcs docdefs
-  | Def_aux (Def_type (Non_empty (tdef, [])), _) :: defs' ->
-      doc_defs_rec ctx defs' (types ^^ group (doc_typdef ctx tdef) ^/^ hardline) former_funcs docdefs
-  | Def_aux (Def_type (Non_empty (_, _ :: _)), def_annot) :: _ ->
-      raise (Reporting.err_general def_annot.loc "Recursive type definitions are not yet supported in the Lean backend")
+  | Def_aux (Def_type tdefs, _) :: defs' -> (
+      let is_extern tdef = List.mem (string_of_id (id_of_type_def tdef)) !opt_extern_types in
+      match List.filter (fun tdef -> not (is_extern tdef)) (non_empty_to_list tdefs) with
+      | [] -> doc_defs_rec ctx defs' types former_funcs docdefs
+      | [tdef] -> doc_defs_rec ctx defs' (types ^^ group (doc_typdef ctx tdef) ^/^ hardline) former_funcs docdefs
+      | tdefs ->
+          (* Mutually recursive type definitions must be placed within a mutual block *)
+          let opens =
+            List.filter_map
+              (function
+                | TD_aux ((TD_variant (id, _, _, _) | TD_enum (id, _)), _) ->
+                    Some (string "open" ^^ space ^^ doc_id_ctor ctx id)
+                | _ -> None
+                )
+              tdefs
+          in
+          let inhabited =
+            List.filter_map
+              (function
+                | TD_aux ((TD_variant (_, _, [], _) | TD_enum (_, [])), _) -> None
+                | TD_aux ((TD_variant _ | TD_enum _ | TD_record _), _) as tdef ->
+                    Some (string "deriving instance Inhabited for" ^^ space ^^ doc_id_ctor ctx (id_of_type_def tdef))
+                | _ -> None
+                )
+              (inhabited_order ctx.env tdefs)
+          in
+          let block =
+            string "mutual" ^^ hardline
+            ^^ separate_map hardline
+                 (fun tdef -> group (doc_typdef ~print_open:false ~derive_inhabited:false ctx tdef))
+                 tdefs
+            ^^ hardline ^^ string "end"
+            ^^ concat (List.map (fun d -> hardline ^^ d) (inhabited @ opens))
+          in
+          doc_defs_rec ctx defs' (types ^^ block ^/^ hardline) former_funcs docdefs
+    )
   | Def_aux (Def_let (pat, exp), _) :: defs' ->
       let global, pp_val = doc_val ctx pat exp in
       let ctx = { ctx with global } in
@@ -1756,7 +1837,7 @@ let main_function_stub effect_info has_registers =
   nest 2
     (separate hardline
        [
-         string "def main (_ : List String) : IO UInt32 := do";
+         string "def main (_ : _root_.List String) : IO UInt32 := do";
          Printf.ksprintf string "main_of_sail_main default %s" main_call;
          empty;
        ]
