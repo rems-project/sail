@@ -179,11 +179,11 @@ def consecutive_loops (n : Nat) : Nat := Id.run do
     (pure loop_vars) ) : Id Nat )
   let loop_j_lower := 0
   let loop_j_upper := n
-  let mut loop_vars := acc
+  let mut loop_vars_1 := acc
   for j in [loop_j_lower:loop_j_upper:1]i do
-    let acc := loop_vars
-    loop_vars := (acc +i j)
-  (pure loop_vars)
+    let acc := loop_vars_1
+    loop_vars_1 := (acc +i j)
+  (pure loop_vars_1)
 
 def initialize_registers (_ : Unit) : Unit :=
   ()

@@ -49,7 +49,7 @@ type context = {
   kid_id_renames : id option KBindings.t;
       (** Associates a kind variable to the corresponding argument of the function, used for implicit arguments. *)
   kid_id_renames_rev : kid Bindings.t;  (** Inverse of the [kid_id_renames] mapping. *)
-  mutable loop_level : int;
+  loop_level : int ref;
   in_sail_monad : bool;  (** Indicates whether we are in an expression of `SailM _` *)
   in_except_monad : document option;
       (** Indicates whether we are in an expression of `ExceptM _ _` what the return type is. *)
@@ -61,7 +61,7 @@ let context_init env global =
     env;
     kid_id_renames = global.kid_id_renames;
     kid_id_renames_rev = global.kid_id_renames_rev;
-    loop_level = 0;
+    loop_level = ref 0;
     in_sail_monad = false;
     in_except_monad = None;
   }
@@ -784,8 +784,8 @@ let make_loop_vars ctx extra_binders varstuple =
       (exp_pp, separate space ((string "λ" :: extra_binders) @ [match_pp; string "=>"]))
 
 let name_loop_vars ctx =
-  let ll = ctx.loop_level in
-  ctx.loop_level <- ll + 1;
+  let ll = !(ctx.loop_level) in
+  ctx.loop_level := ll + 1;
   match ll with 0 -> (string "loop_vars", ctx) | _ -> (string "loop_vars_" ^^ string (string_of_int ll), ctx)
 
 let prepend_monad ctx exp doc =
