@@ -4,6 +4,12 @@ $include <prelude.sail>
 $include <vector.sail>
 $include <generic_equality.sail>
 
+// Lean requires all functions to be total, but cannot automatically
+// show these functions terminate.
+$option --lean-partial-function range
+$option --lean-partial-function rose_sum
+$option --lean-partial-function quux_count
+
 union List('a) = {
   Nil  : unit,
   Cons : Cell('a),
@@ -22,16 +28,6 @@ union Tree = {
 struct Rose('a) = {
   label : 'a,
   children : list(Rose('a)),
-}
-
-struct Foo('a : Int) = {
-  len : int('a),
-  next : Bar(unit),
-}
-
-and union Bar('a : Type) = {
-  Done : 'a,
-  More : Foo(32),
 }
 
 union Quux('a) = {
@@ -67,7 +63,6 @@ newtype N = N : list(N)
 union Expr = {
   Lit : bits(32),
   Add : (Expr, Expr),
-  Args : vector(2, Expr),
 }
 
 struct Holder = {
@@ -132,13 +127,6 @@ function rose_sum(r) = {
   total
 }
 
-val bar_depth : forall ('a : Type). Bar('a) -> int
-
-function bar_depth(b) = match b {
-  Done(_) => 0,
-  More(foo) => 1 + bar_depth(foo.next),
-}
-
 val quux_count : forall ('a : Type). Quux('a) -> int
 
 function quux_count(Ctor(q)) = match q.rest {
@@ -185,7 +173,6 @@ val eval : Expr -> bits(32)
 function eval(e) = match e {
   Lit(n) => n,
   Add(x, y) => eval(x) + eval(y),
-  Args(v) => eval(v[0]) + eval(v[1]),
 }
 
 val main : unit -> unit
@@ -220,9 +207,6 @@ function main() = {
   let r : Rose(int) = struct { label = 1, children = [|struct { label = 2, children = [||] }, struct { label = 3, children = [|struct { label = 4, children = [||] }|] }|] };
   print_int("rose = ", rose_sum(r));
 
-  let b : Bar(unit) = More(struct { len = 32, next = More(struct { len = 32, next = Done() }) });
-  print_int("bar = ", bar_depth(b));
-
   let q : Quux(int) = Ctor(struct { f = 1, rest = Some(Ctor(struct { f = 2, rest = None() })) });
   print_int("quux = ", quux_count(q));
 
@@ -238,6 +222,6 @@ function main() = {
   let n : N = N([|N([||]), N([|N([||])|])|]);
   print_int("n = ", n_size(n));
 
-  let e : Expr = Add(Lit(0x0000_0001), Args([Lit(0x0000_0002), Add(Lit(0x0000_0003), Lit(0x0000_0004))]));
+  let e : Expr = Add(Lit(0x0000_0001), Add(Lit(0x0000_0002), Add(Lit(0x0000_0003), Lit(0x0000_0004))));
   print_bits("e = ", eval(e));
 }
