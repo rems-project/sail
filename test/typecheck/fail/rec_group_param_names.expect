@@ -1,0 +1,7 @@
+[93mType error[0m:
+[96mfail/rec_group_param_names.sail[0m:11.4-14.1:
+11[96m |[0mand struct Cell('b) = {
+  [91m |[0m    [91m^------------------[0m
+14[96m |[0m}
+  [91m |[0m[91m^[0m
+  [91m |[0m Types in a recursive group must all have the same parameters, but Cell('b : Type) does not match List('a : Type)

@@ -443,6 +443,8 @@ val prepend_kid : string -> kid -> kid
 
 val non_empty_singleton : 'a list -> 'a non_empty list
 val non_empty_for_all : ('a -> bool) -> 'a non_empty -> bool
+val non_empty_map : ('a -> 'b) -> 'a non_empty -> 'b non_empty
+val non_empty_to_list : 'a non_empty -> 'a list
 
 val hex_lit_length : hex_digit non_empty list -> int
 val bin_lit_length : bin_digit non_empty list -> int
@@ -505,8 +507,6 @@ val ids_of_defs : ('a, 'b) def list -> IdSet.t
 val ids_of_ast : ('a, 'b) ast -> IdSet.t
 
 val val_spec_ids : ('a, 'b) def list -> IdSet.t
-
-val record_ids : ('a, 'b) def list -> IdSet.t
 
 val get_scattered_union_clauses : id -> ('a, 'b) def list -> type_union list
 val get_scattered_enum_clauses : id -> ('a, 'b) def list -> (id * unit def_annot) list

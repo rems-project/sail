@@ -65,9 +65,15 @@ let opt_ocaml_build_dir = ref "_sbuild"
    constructors. *)
 let ocaml_variant_max_constructors = 246
 
-type ctx = { register_inits : tannot exp list; externs : id Bindings.t; val_specs : typ Bindings.t; records : IdSet.t }
+type ctx = {
+  register_inits : tannot exp list;
+  externs : id Bindings.t;
+  val_specs : typ Bindings.t;
+  type_defs : id Bindings.t;
+}
 
-let empty_ctx = { register_inits = []; externs = Bindings.empty; val_specs = Bindings.empty; records = IdSet.empty }
+let empty_ctx =
+  { register_inits = []; externs = Bindings.empty; val_specs = Bindings.empty; type_defs = Bindings.empty }
 
 let gensym_counter = ref 0
 
@@ -145,6 +151,14 @@ let rec ocaml_string_typ (Typ_aux (typ_aux, l)) arg =
   | Typ_exist (_, _, typ) -> ocaml_string_typ typ arg
   | Typ_internal_unknown -> raise (Reporting.err_unreachable l __POS__ "escaped Typ_internal_unknown")
 
+(* Every type definition (or group of mutually recursive type
+   definitions) is placed in a module named after the first type in
+   the group. This returns the name of that module for a type. *)
+let ocaml_type_module ctx id =
+  (* Note we don't use zencode_upper here, as a type might share a name with an externed function *)
+  let module_id = match Bindings.find_opt id ctx.type_defs with Some prefix_id -> prefix_id | None -> id in
+  string (zencode_upper_string (string_of_id module_id))
+
 let ocaml_typ_id ctx = function
   | id when Id.compare id (mk_id "string") = 0 -> string "string"
   | id when Id.compare id (mk_id "string_literal") = 0 -> string "string"
@@ -158,8 +172,11 @@ let ocaml_typ_id ctx = function
   | id when Id.compare id (mk_id "real") = 0 -> string "Q.t"
   | id when Id.compare id (mk_id "exception") = 0 -> string "exn"
   | id when Id.compare id (mk_id "register") = 0 -> string "ref"
-  | id when IdSet.mem id ctx.records -> zencode_upper ctx id ^^ dot ^^ zencode ctx id
-  | id -> zencode ctx id
+  | id -> (
+      match Bindings.find_opt id ctx.type_defs with
+      | Some _ -> ocaml_type_module ctx id ^^ dot ^^ zencode ctx id
+      | None -> zencode ctx id
+    )
 
 let rec ocaml_typ ctx (Typ_aux (typ_aux, l)) =
   match typ_aux with
@@ -254,7 +271,7 @@ let rec ocaml_pat ctx (P_aux (pat_aux, (l, _)) as pat) =
   | _ -> string ("PAT<" ^ string_of_pat pat ^ ">")
 
 and ocaml_fpat record_id ctx id pat =
-  separate space [zencode_upper ctx record_id ^^ dot ^^ zencode ctx id; equals; ocaml_pat ctx pat]
+  separate space [ocaml_type_module ctx record_id ^^ dot ^^ zencode ctx id; equals; ocaml_pat ctx pat]
 
 let begin_end doc = group (string "begin" ^^ nest 2 (break 1 ^^ doc) ^/^ string "end")
 
@@ -409,7 +426,7 @@ and ocaml_block ctx = function
   | _ -> assert false
 
 and ocaml_fexp record_id ctx (FE_aux (FE_fexp (id, exp), _)) =
-  separate space [zencode_upper ctx record_id ^^ dot ^^ zencode ctx id; equals; ocaml_exp ctx exp]
+  separate space [ocaml_type_module ctx record_id ^^ dot ^^ zencode ctx id; equals; ocaml_exp ctx exp]
 
 and ocaml_atomic_exp ctx (E_aux (exp_aux, _) as exp) =
   match exp_aux with
@@ -657,7 +674,7 @@ let ocaml_funcls ctx =
           | None -> ocaml_exp ctx exp
         in
         let annot_param param typ =
-          if KidSet.is_empty kids then parens (param ^^ space ^^ colon ^^ space ^^ ocaml_typ ctx typ) else param
+          if KidSet.is_empty kids then parens (param ^^ space ^^ colon ^^ space ^^ ocaml_typ ctx typ) else parens param
         in
         let syms = List.map (fun _ -> gensym ()) arg_typs in
         let args = arg_tuple syms in
@@ -767,12 +784,6 @@ let rec ocaml_enum ctx = function
 
 let ocaml_def_end = string ";;" ^^ twice hardline
 
-let ocaml_string_of_enum ctx id ids =
-  let ocaml_case id = separate space [bar; zencode_upper ctx id; string "->"; string ("\"" ^ string_of_id id ^ "\"")] in
-  separate space [string "let"; ocaml_string_of id; equals; string "function"] ^//^ separate_map hardline ocaml_case ids
-
-let ocaml_struct_type ctx id = zencode_upper ctx id ^^ dot ^^ zencode ctx id
-
 let ocaml_string_of_struct ctx struct_id typq fields =
   let arg = gensym () in
   let ocaml_field ((id, typ), _) =
@@ -780,14 +791,13 @@ let ocaml_string_of_struct ctx struct_id typq fields =
       [
         string (string_of_id id ^ " = \"");
         string "^";
-        ocaml_string_typ typ (arg ^^ dot ^^ zencode_upper ctx struct_id ^^ dot ^^ zencode ctx id);
+        ocaml_string_typ typ (arg ^^ dot ^^ ocaml_type_module ctx struct_id ^^ dot ^^ zencode ctx id);
       ]
   in
   separate space
     [
-      string "let";
       ocaml_string_of struct_id;
-      parens (arg ^^ space ^^ colon ^^ space ^^ ocaml_typquant typq ^^ space ^^ ocaml_struct_type ctx struct_id);
+      parens (arg ^^ space ^^ colon ^^ space ^^ ocaml_typquant typq ^^ space ^^ ocaml_typ_id ctx struct_id);
       equals;
     ]
   ^//^ string "\"{"
@@ -798,51 +808,117 @@ let ocaml_string_of_abbrev ctx id typq typ =
   let arg = gensym () in
   separate space
     [
-      string "let";
       ocaml_string_of id;
-      parens (arg ^^ space ^^ colon ^^ space ^^ ocaml_typquant typq ^^ space ^^ zencode ctx id);
+      parens (arg ^^ space ^^ colon ^^ space ^^ ocaml_typquant typq ^^ space ^^ ocaml_typ_id ctx id);
       equals;
     ]
   ^//^ ocaml_string_typ typ arg
 
 let ocaml_string_of_variant ctx id typq cases =
-  separate space [string "let"; ocaml_string_of id; string "_"; equals; string "\"VARIANT\""]
+  separate space [ocaml_string_of id; string "_"; equals; string "\"VARIANT\""]
 
-let ocaml_typedef ctx (TD_aux (td_aux, (l, _))) =
+let ocaml_string_of_enum ctx id ids =
+  let ocaml_case id = separate space [bar; zencode_upper ctx id; string "->"; string ("\"" ^ string_of_id id ^ "\"")] in
+  separate space [ocaml_string_of id; equals; string "function"] ^//^ separate_map hardline ocaml_case ids
+
+let is_exception_def (TD_aux (td_aux, _)) =
+  match td_aux with TD_variant (id, _, _, _) -> string_of_id id = "exception" | _ -> false
+
+(* The right hand side of an OCaml type definition, i.e. everything after the [=] *)
+let ocaml_typedef_rhs ctx (TD_aux (td_aux, (l, _))) =
   match td_aux with
-  | TD_record (id, typq, fields) ->
-      (separate space [string "module"; zencode_upper ctx id; equals; string "struct"]
-      ^//^ ((separate space [string "type"; ocaml_typquant typq; zencode ctx id; equals; lbrace]
-            ^//^ ocaml_fields ctx fields
-            )
-           ^/^ rbrace
-           )
-      ^/^ string "end"
-      )
-      ^^ ocaml_def_end
-      ^^ ocaml_string_of_struct ctx id typq fields
-      ^^ ocaml_def_end
-  | TD_variant (id, _, cases, _) when string_of_id id = "exception" -> ocaml_exceptions ctx cases ^^ ocaml_def_end
+  | TD_record (id, typq, fields) -> Some (typq, id, (lbrace ^//^ ocaml_fields ctx fields) ^/^ rbrace)
+  | TD_variant (id, _, _, _) when string_of_id id = "exception" -> None
   | TD_variant (id, typq, cases, _) ->
-      ( if List.length cases > ocaml_variant_max_constructors then
-          separate space [string "type"; ocaml_typquant typq; zencode ctx id; equals; string "["]
-          ^//^ ocaml_cases true ctx cases ^/^ string "]"
-        else
-          separate space [string "type"; ocaml_typquant typq; zencode ctx id; equals] ^//^ ocaml_cases false ctx cases
-      )
-      ^^ ocaml_def_end
-      ^^ ocaml_string_of_variant ctx id typq cases
-      ^^ ocaml_def_end
-  | TD_enum (id, members) ->
-      let ids = List.map fst members in
-      (separate space [string "type"; zencode ctx id; equals] ^//^ bar ^^ space ^^ ocaml_enum ctx ids)
-      ^^ ocaml_def_end ^^ ocaml_string_of_enum ctx id ids ^^ ocaml_def_end
-  | TD_abbrev (id, typq, A_aux (A_typ typ, _)) ->
-      separate space [string "type"; ocaml_typquant typq; zencode ctx id; equals; ocaml_typ ctx typ]
-      ^^ ocaml_def_end ^^ ocaml_string_of_abbrev ctx id typq typ ^^ ocaml_def_end
-  | TD_abbrev _ -> empty
+      if List.length cases > ocaml_variant_max_constructors then
+        Some (typq, id, string "[" ^//^ ocaml_cases true ctx cases ^/^ string "]")
+      else Some (typq, id, ocaml_cases false ctx cases)
+  | TD_enum (id, members) -> Some ([], id, bar ^^ space ^^ ocaml_enum ctx (List.map fst members))
+  | TD_abbrev (id, typq, A_aux (A_typ typ, _)) -> Some (typq, id, ocaml_typ ctx typ)
+  | TD_abbrev _ -> None
   | TD_abstract _ -> Reporting.unreachable l __POS__ "Abstract type not supported in OCaml backend"
   | TD_bitfield _ -> Reporting.unreachable l __POS__ "Bitfield should be re-written"
+
+(* Outside the module containing the type definitions, we re-export
+   the constructors of variant and enum types so they can be used
+   unqualified. Records stay inside the module so that field names are
+   namespaced. *)
+let ocaml_typedef_reexport ctx (TD_aux (td_aux, _) as td) =
+  match td_aux with
+  | TD_variant (id, typq, cases, _) when List.length cases <= ocaml_variant_max_constructors ->
+      Option.map
+        (fun (typq, id, rhs) ->
+          separate space
+            [
+              string "type";
+              ocaml_typquant typq;
+              zencode ctx id;
+              equals;
+              ocaml_typquant typq;
+              ocaml_typ_id ctx id;
+              equals;
+            ]
+          ^//^ rhs ^^ ocaml_def_end
+        )
+        (ocaml_typedef_rhs ctx td)
+  | TD_enum _ ->
+      Option.map
+        (fun (typq, id, rhs) ->
+          separate space [string "type"; zencode ctx id; equals; ocaml_typ_id ctx id; equals] ^//^ rhs ^^ ocaml_def_end
+        )
+        (ocaml_typedef_rhs ctx td)
+  | _ -> None
+
+let ocaml_typedef_string_of ctx (TD_aux (td_aux, (l, _))) =
+  match td_aux with
+  | TD_record (id, typq, fields) -> Some (ocaml_string_of_struct ctx id typq fields)
+  | TD_variant (id, _, _, _) when string_of_id id = "exception" -> None
+  | TD_variant (id, typq, cases, _) -> Some (ocaml_string_of_variant ctx id typq cases)
+  | TD_enum (id, members) -> Some (ocaml_string_of_enum ctx id (List.map fst members))
+  | TD_abbrev (id, typq, A_aux (A_typ typ, _)) -> Some (ocaml_string_of_abbrev ctx id typq typ)
+  | TD_abbrev _ -> None
+  | TD_abstract _ -> Reporting.unreachable l __POS__ "Abstract type not supported in OCaml backend"
+  | TD_bitfield _ -> Reporting.unreachable l __POS__ "Bitfield should be re-written"
+
+(* Generate a (possibly mutually recursive) group of type
+   definitions. The types are placed within a module named after the
+   first type, followed by the re-exported constructors, any exception
+   definitions, and the string_of functions for each type. *)
+let ocaml_typedefs ctx (Non_empty (first, _) as tds) =
+  let tds = non_empty_to_list tds in
+  let group_ids = List.map id_of_type_def tds in
+  (* Within the module the types must be referred to unqualified *)
+  let inner_ctx = { ctx with type_defs = List.fold_left (fun m id -> Bindings.remove id m) ctx.type_defs group_ids } in
+  let module_pp =
+    match List.filter_map (ocaml_typedef_rhs inner_ctx) tds with
+    | [] -> empty
+    | rhss ->
+        let typedef i (typq, id, rhs) =
+          separate space [string (if i = 0 then "type" else "and"); ocaml_typquant typq; zencode ctx id; equals]
+          ^//^ rhs
+        in
+        separate space [string "module"; ocaml_type_module ctx (id_of_type_def first); equals; string "struct"]
+        ^//^ separate hardline (List.mapi typedef rhss)
+        ^/^ string "end" ^^ ocaml_def_end
+  in
+  let reexports_pp = concat (List.filter_map (ocaml_typedef_reexport ctx) tds) in
+  let exceptions_pp =
+    concat
+      (List.map
+         (function TD_aux (TD_variant (_, _, cases, _), _) -> ocaml_exceptions ctx cases ^^ ocaml_def_end | _ -> empty)
+         (List.filter is_exception_def tds)
+      )
+  in
+  let string_ofs_pp =
+    match List.filter_map (ocaml_typedef_string_of ctx) tds with
+    | [] -> empty
+    | [string_of] -> string "let" ^^ space ^^ string_of ^^ ocaml_def_end
+    | string_ofs ->
+        separate hardline
+          (List.mapi (fun i doc -> string (if i = 0 then "let rec" else "and") ^^ space ^^ doc) string_ofs)
+        ^^ ocaml_def_end
+  in
+  module_pp ^^ reexports_pp ^^ exceptions_pp ^^ string_ofs_pp
 
 let get_externs defs =
   let extern_id (VS_aux (VS_val_spec (typschm, id, exts), _)) =
@@ -859,13 +935,13 @@ let nf_group doc =
   first_function := true;
   group doc
 
-let ocaml_def ctx (Def_aux (aux, _)) =
+let ocaml_def ctx (Def_aux (aux, def_annot)) =
   match aux with
   | Def_register ds -> nf_group (ocaml_reg_spec ctx ds) ^^ ocaml_def_end
   | Def_fundef fd -> group (ocaml_fundef ctx fd) ^^ twice hardline
   | Def_internal_mutrec fds ->
       separate_map (twice hardline) (fun fd -> group (ocaml_fundef ctx fd)) fds ^^ twice hardline
-  | Def_type td -> nf_group (ocaml_typedef ctx td)
+  | Def_type tds -> nf_group (ocaml_typedefs ctx tds)
   | Def_let (pat, exp) -> nf_group (string "let" ^^ space ^^ ocaml_letbind ctx pat exp) ^^ ocaml_def_end
   | _ -> empty
 
@@ -893,7 +969,7 @@ let val_spec_typs defs =
 *)
 
 let orig_types_for_ocaml_generator defs =
-  List.filter_map (function Def_aux (Def_type td, _) -> Some td | _ -> None) defs
+  List.concat_map (function Def_aux (Def_type tds, _) -> non_empty_to_list tds | _ -> []) defs
 
 let ocaml_pp_generators ctx defs orig_types required =
   let add_def typemap td = Bindings.add (id_of_type_def td) td typemap in
@@ -1101,13 +1177,24 @@ let ocaml_pp_generators ctx defs orig_types required =
   ^^ separate_map hardline make_rand_gen (IdSet.elements required)
   ^^ hardline ^^ rand_record_pp
 
+let type_def_ids defs =
+  let rec rec_ids = function
+    | Def_aux (Def_type tds, _) :: defs ->
+        let (Non_empty (td, _)) = tds in
+        let first_id = id_of_type_def td in
+        List.map (function td -> (id_of_type_def td, first_id)) (non_empty_to_list tds) @ rec_ids defs
+    | _ :: defs -> rec_ids defs
+    | [] -> []
+  in
+  List.fold_left (fun m (id, first_id) -> Bindings.add id first_id m) Bindings.empty (rec_ids defs)
+
 let ocaml_ast ast generator_info =
   let ctx =
     {
       register_inits = get_initialize_registers ast.defs;
       externs = get_externs ast.defs;
       val_specs = val_spec_typs ast.defs;
-      records = record_ids ast.defs;
+      type_defs = type_def_ids ast.defs;
     }
   in
   let empty_reg_init =

@@ -28,6 +28,7 @@ skip_selftests = {
     "config_map_guard",
     "exists_tuple_order", # needs proper dependent pair
     "exists_union_order", # needs proper dependent pair
+    "recursive_types_vector", # Lean cannot nest an inductive type within Vector
 }
 
 skip_externs = {

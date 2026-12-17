@@ -21,7 +21,7 @@ abbrev undefined_string (_ : Unit) : SailM String := PreSail.undefined_string ()
 abbrev undefined_bitvector (n : Nat) : SailM (BitVec n) := PreSail.undefined_bitvector n
 abbrev undefined_vector (n : Nat) (a : α) : SailM (Vector α n) := PreSail.undefined_vector n a
 
-abbrev internal_pick {α : Type} : List α → SailM α := PreSail.internal_pick
+abbrev internal_pick {α : Type} : _root_.List α → SailM α := PreSail.internal_pick
 
 abbrev writeReg (reg : Register) (v : RegisterType reg) : SailM PUnit := PreSail.writeReg reg v
 
