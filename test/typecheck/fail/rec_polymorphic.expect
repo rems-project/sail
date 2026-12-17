@@ -1,0 +1,5 @@
+[93mType error[0m:
+[96mfail/rec_polymorphic.sail[0m:8.15-31:
+8[96m |[0m  NCons : ('a, Nested(('a, 'a))),
+ [91m |[0m               [91m^--------------^[0m
+ [91m |[0m Recursive type Nested must be used with its own parameters as Nested('a) within its recursive definition. Polymorphic recursion is not supported for recursive types.

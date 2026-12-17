@@ -1186,7 +1186,7 @@ let type_def_ids defs =
     | _ :: defs -> rec_ids defs
     | [] -> []
   in
-  Bindings.of_list (rec_ids defs)
+  List.fold_left (fun m (id, first_id) -> Bindings.add id first_id m) Bindings.empty (rec_ids defs)
 
 let ocaml_ast ast generator_info =
   let ctx =

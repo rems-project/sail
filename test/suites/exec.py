@@ -222,7 +222,6 @@ _lem_xfails = {
     "outcome_impl_bool.sail": "unsupported outcome",
     "remove_e_assign_try.sail": "try-blocks around pure expressions not supported in Lem (and a little silly)",
     "try_leak.sail": "try-blocks around pure expressions",
-    "recursive_types_nonuniform.sail": "polymorphic recursion is not supported by Lem",
 }
 
 
@@ -358,7 +357,6 @@ class ExecRocqTests(SailTest):
                 "recursive_register.sail": "Test with non-trivial recursion",
                 "recursive_types.sail": "recursive types not yet supported in the Rocq backend",
                 "recursive_types_deep.sail": "recursive types not yet supported in the Rocq backend",
-                "recursive_types_nonuniform.sail": "recursive types not yet supported in the Rocq backend",
                 "recursive_types_vector.sail": "recursive types not yet supported in the Rocq backend",
                 "repeat_loop.sail": "Loop without termination measure",
             },

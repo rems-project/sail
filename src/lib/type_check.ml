@@ -5364,6 +5364,92 @@ let check_recursive_types_inhabited env tdefs =
     )
     tdefs
 
+(* We forbid polymorphic (non-uniform) recursion in recursive types,
+   as it is not supported by many of our targets. Every type in a
+   recursive group must have the same parameters (with the same names,
+   kinds, and in the same order), and every occurrence of a type from
+   the group within the group's definitions must be applied to exactly
+   those parameters. For example, a definition such as
+
+   union Nested('a) = { Nil : unit, Cons : ('a, Nested(('a, 'a))) }
+
+   is rejected. *)
+let check_recursive_types_uniform env tdefs =
+  let params =
+    List.filter_map
+      (function
+        | TD_aux (TD_record (id, typq, _), (l, _)) | TD_aux (TD_variant (id, typq, _, _), (l, _)) -> Some (id, (l, typq))
+        | _ -> None
+        )
+      tdefs
+  in
+  let string_of_params id kopts =
+    if kopts = [] then string_of_id id
+    else (
+      let string_of_kopt kopt = string_of_kid (kopt_kid kopt) ^ " : " ^ string_of_kind (kopt_kind kopt) in
+      string_of_id id ^ "(" ^ Util.string_of_list ", " string_of_kopt kopts ^ ")"
+    )
+  in
+  let same_kopt kopt1 kopt2 =
+    Kid.compare (kopt_kid kopt1) (kopt_kid kopt2) = 0 && unaux_kind (kopt_kind kopt1) = unaux_kind (kopt_kind kopt2)
+  in
+  ( match params with
+  | (first_id, (_, first_typq)) :: rest ->
+      let first_kopts = quant_kopts first_typq in
+      List.iter
+        (fun (id, (l, typq)) ->
+          let kopts = quant_kopts typq in
+          if not (List.length kopts = List.length first_kopts && List.for_all2 same_kopt kopts first_kopts) then
+            typ_error l
+              ("Types in a recursive group must all have the same parameters, but " ^ string_of_params id kopts
+             ^ " does not match " ^ string_of_params first_id first_kopts
+              )
+        )
+        rest
+  | [] -> ()
+  );
+  let is_param kopt (A_aux (arg, _)) =
+    match arg with
+    | A_typ (Typ_aux (Typ_var kid, _)) -> is_typ_kopt kopt && Kid.compare kid (kopt_kid kopt) = 0
+    | A_nexp (Nexp_aux (Nexp_var kid, _)) -> is_int_kopt kopt && Kid.compare kid (kopt_kid kopt) = 0
+    | A_bool (NC_aux (NC_var kid, _)) -> is_bool_kopt kopt && Kid.compare kid (kopt_kid kopt) = 0
+    | _ -> false
+  in
+  let group = List.fold_left (fun m (id, p) -> Bindings.add id p m) Bindings.empty params in
+  let check_occurrence l id args =
+    match Bindings.find_opt id group with
+    | None -> ()
+    | Some (_, typq) ->
+        let kopts = quant_kopts typq in
+        if not (List.length args = List.length kopts && List.for_all2 is_param kopts args) then
+          typ_error l
+            ("Recursive type " ^ string_of_id id ^ " must be used with its own parameters as "
+            ^ string_of_typ (mk_typ (Typ_app (id, List.map arg_kopt kopts)))
+            ^ " within its recursive definition. Polymorphic recursion is not supported for recursive types."
+            )
+  in
+  let rec check_typ (Typ_aux (aux, l)) =
+    match aux with
+    | Typ_id id -> check_occurrence l id []
+    | Typ_app (id, args) ->
+        check_occurrence l id args;
+        List.iter (function A_aux (A_typ typ, _) -> check_typ typ | _ -> ()) args
+    | Typ_tuple typs -> List.iter check_typ typs
+    | Typ_fn (typs, typ) -> List.iter check_typ (typ :: typs)
+    | Typ_bidir (typ1, typ2) -> List.iter check_typ [typ1; typ2]
+    | Typ_exist (_, _, typ) -> check_typ typ
+    | Typ_var _ | Typ_internal_unknown -> ()
+  in
+  let check_typ l typq typ = check_typ (Env.expand_synonyms (Env.add_typquant l typq env) typ) in
+  List.iter
+    (fun (TD_aux (aux, (l, _))) ->
+      match aux with
+      | TD_record (_, typq, fields) -> List.iter (fun ((_, typ), _) -> check_typ l typq typ) fields
+      | TD_variant (_, typq, arms, _) -> List.iter (fun (Tu_aux (Tu_ty_id (typ, _), _)) -> check_typ l typq typ) arms
+      | _ -> ()
+    )
+    tdefs
+
 let check_recursive_typedefs env def_annot tdefs =
   List.iter
     (fun (TD_aux (aux, (l, _)) as tdef) ->
@@ -5409,7 +5495,8 @@ let check_recursive_typedefs env def_annot tdefs =
       env tdefs
   in
   (* The types must be well-formed before we can check they are
-     inhabited, as we need to expand any type synonyms. *)
+     uniform and inhabited, as we need to expand any type synonyms. *)
+  check_recursive_types_uniform rec_env tdefs;
   check_recursive_types_inhabited rec_env tdefs;
   (* We cannot generate undefined functions for recursive types, as
      they would not terminate. *)

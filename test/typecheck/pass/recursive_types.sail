@@ -22,16 +22,6 @@ struct Rose('a) = {
   children : list(Rose('a)),
 }
 
-struct Foo('a : Int) = {
-  len : int('a),
-  next : Bar(unit),
-}
-
-and union Bar('a : Type) = {
-  Done : 'a,
-  More : Foo(32),
-}
-
 union Quux('a) = {
   Ctor : { f : 'a, rest : option(Quux('a)) }
 }
@@ -51,12 +41,6 @@ union Seq = {
 // A list can be empty, so List(Wrap) does not require a Wrap
 union Wrap = {
   Wrap : List(Wrap),
-}
-
-// Polymorphic recursion
-union Nested('a) = {
-  NNil : unit,
-  NCons : ('a, Nested(('a, 'a))),
 }
 
 union A = {
@@ -92,7 +76,6 @@ function test() = {
   let xs : List(int) = Cons(struct { hd = 1, tl = Cons(struct { hd = 2, tl = Nil() }) });
   let _ : int = list_length(xs);
   let _ : int = tree_sum(Node(Leaf(3), Node(Leaf(4), Leaf(5))));
-  let _ : Bar(unit) = More(struct { len = 32, next = Done() });
   let _ : Rose(int) = struct { label = 1, children = [||] };
   ()
 }

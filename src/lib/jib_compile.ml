@@ -2819,7 +2819,7 @@ module Make (C : CONFIG) = struct
                   ((if is_variant then mangle_mono_id field_id ctx args else field_id), mono_ctyp ctyp)
                 )
                 fields
-              |> Bindings.of_list
+              |> List.fold_left (fun m (id, ctyp) -> Bindings.add id ctyp m) Bindings.empty
             in
             if is_variant then { ctx with variants = Bindings.add mono_id ([], fields) ctx.variants }
             else { ctx with records = Bindings.add mono_id ([], fields) ctx.records }

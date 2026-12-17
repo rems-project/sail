@@ -1,0 +1,5 @@
+[93mType error[0m:
+[96mfail/rec_group_polymorphic.sail[0m:13.7-16:
+13[96m |[0m  tl : List(int),
+  [91m |[0m       [91m^-------^[0m
+  [91m |[0m Recursive type List must be used with its own parameters as List('a) within its recursive definition. Polymorphic recursion is not supported for recursive types.
