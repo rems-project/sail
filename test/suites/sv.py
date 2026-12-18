@@ -36,6 +36,7 @@ skip_tests = {
     "register_tuples",
     "get_slice_int", # verilator bug?
     "negative_shifts",  # verilator bug (in CI, works with latest)
+    "int128_range",  # integers have 128 bits, so (2^64 - 1)^2 overflows
 }
 
 
