@@ -360,7 +360,7 @@ end) : CONFIG = struct
     let ctx = { ctx with local_env = env } in
     let aexp =
       match aexp with
-      | AE_app (id, vs, typ) -> f ctx id vs typ
+      | AE_app (id, vs, typ) -> f ctx annot id vs typ
       | AE_typ (aexp, typ) -> AE_typ (analyze_functions ctx f aexp, typ)
       | AE_assign (alexp, aexp) -> AE_assign (alexp, analyze_functions ctx f aexp)
       | AE_short_circuit (op, aval, aexp) -> AE_short_circuit (op, aval, analyze_functions ctx f aexp)
@@ -430,7 +430,7 @@ end) : CONFIG = struct
             && prove __POS__ ctx.local_env (nc_lteq m (nconstant (max_int 64)))
       )
 
-  let analyze_primop' ctx id args typ =
+  let analyze_primop' ctx annot id args typ =
     let no_change = AE_app (Sail_function id, args, typ) in
     let args = List.map (c_aval ctx) args in
     let extern = if ctx_is_extern id ctx then ctx_get_extern id ctx else failwith "Not extern" in
@@ -447,7 +447,6 @@ end) : CONFIG = struct
           let tmp = ngensym () in
           match k (AV_id (tmp, Local (Immutable, len_typ))) with
           | AE_app (Pure_extern _, _, _) as call ->
-              let annot = { loc = Parse_ast.Unknown; env = ctx.local_env; uannot = empty_uannot } in
               AE_let (Immutable, tmp, len_typ, AE_aux (AE_val len, annot), AE_aux (call, annot), typ)
           | aexp -> aexp
         )
@@ -620,11 +619,11 @@ end) : CONFIG = struct
     | "undefined_bool", _ -> AE_val (AV_cval (V_lit (V_bool false, CT_bool), typ))
     | _, _ -> no_change
 
-  let analyze_primop ctx id args typ =
+  let analyze_primop ctx annot id args typ =
     let no_change = AE_app (id, args, typ) in
     match id with
     | Sail_function id ->
-        if !optimize_primops then (try analyze_primop' ctx id args typ with Failure _ | Z.Overflow -> no_change)
+        if !optimize_primops then (try analyze_primop' ctx annot id args typ with Failure _ | Z.Overflow -> no_change)
         else no_change
     | _ -> no_change
 
