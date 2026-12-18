@@ -1018,6 +1018,34 @@ module Specialize_enum_calls = struct
         )
       instrs
 
+  (* Remove the instructions of a flat function body that no path from the
+     start reaches. A dead loop keeps its label, because its own jump back
+     uses it, so removing code only after a goto is not sufficient. *)
+  let remove_unreachable instrs =
+    let instrs = Array.of_list instrs in
+    let n = Array.length instrs in
+    let labels = Hashtbl.create 16 in
+    Array.iteri (fun i -> function I_aux (I_label label, _) -> Hashtbl.replace labels label i | _ -> ()) instrs;
+    let target label = Hashtbl.find_opt labels label in
+    let reachable = Array.make n false in
+    let work = Stack.create () in
+    let push i = if i < n && not reachable.(i) then Stack.push i work in
+    push 0;
+    while not (Stack.is_empty work) do
+      let i = Stack.pop work in
+      if not reachable.(i) then (
+        reachable.(i) <- true;
+        match instrs.(i) with
+        | I_aux (I_goto label, _) -> Option.iter push (target label)
+        | I_aux (I_jump (_, label), _) ->
+            Option.iter push (target label);
+            push (i + 1)
+        | I_aux ((I_end _ | I_return _), _) -> ()
+        | _ -> push (i + 1)
+      )
+    done;
+    Array.to_list instrs |> List.filteri (fun i _ -> reachable.(i))
+
   let spec_id f m = mk_id (string_of_id f ^ "#" ^ string_of_id m)
 
   let specialize ctx cdefs =
@@ -1076,7 +1104,7 @@ module Specialize_enum_calls = struct
           in
           let body' =
             List.map (map_instr_cval subst) body
-            |> Jib_optimize.flatten_instrs |> fold_jumps |> Jib_optimize.remove_dead_code
+            |> Jib_optimize.flatten_instrs |> fold_jumps |> remove_unreachable |> Jib_optimize.remove_dead_code
           in
           let body' = if 2 * size body' <= size body then Some body' else None in
           Hashtbl.add pruned key body';
