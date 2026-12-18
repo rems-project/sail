@@ -693,12 +693,14 @@ let rec subst_poly substs = function
       match KBindings.find_opt kid substs with Some ctyp -> ctyp | None -> CT_poly kid
     )
   | CT_tup ctyps -> CT_tup (List.map (subst_poly substs) ctyps)
-  | CT_list ctyp -> CT_list (subst_poly substs ctyp)
+  (* A list element, a register and a struct argument always have the most
+     general type, see ctyp_suprema and ctyp_variant_suprema. *)
+  | CT_list ctyp -> CT_list (ctyp_suprema (subst_poly substs ctyp))
   | CT_vector ctyp -> CT_vector (subst_poly substs ctyp)
   | CT_fvector (n, ctyp) -> CT_fvector (n, subst_poly substs ctyp)
-  | CT_ref ctyp -> CT_ref (subst_poly substs ctyp)
+  | CT_ref ctyp -> CT_ref (ctyp_variant_suprema (subst_poly substs ctyp))
   | CT_variant (id, ctyps) -> CT_variant (id, List.map (subst_poly substs) ctyps)
-  | CT_struct (id, ctyps) -> CT_struct (id, List.map (subst_poly substs) ctyps)
+  | CT_struct (id, ctyps) -> CT_struct (id, List.map (fun ctyp -> ctyp_suprema (subst_poly substs ctyp)) ctyps)
   | ( CT_lint | CT_fint _ | CT_constant _ | CT_unit | CT_bool | CT_string | CT_real | CT_lbits | CT_fbits _ | CT_sbits _
     | CT_enum _ | CT_float _ | CT_rounding_mode | CT_memory_writes | CT_json | CT_json_key ) as ctyp ->
       ctyp

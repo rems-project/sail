@@ -1,0 +1,3 @@
+list = 0x01
+list opt = 0x0304
+struct = 0x56

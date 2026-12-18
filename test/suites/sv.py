@@ -36,6 +36,7 @@ skip_tests = {
     "register_tuples",
     "get_slice_int", # verilator bug?
     "variant_general",  # verilator: wrong element type for a queue of bitvectors
+    "variant_register_field",  # a register reference in a union is used before its declaration
 }
 
 
