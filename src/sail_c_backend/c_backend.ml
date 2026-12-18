@@ -195,7 +195,7 @@ let c_switch ?(default = false) cond cases =
       ^^ hardline ^^ rbrace
 
 (* Find the small wrapper functions in [ast]. See [Jib_compile.call_wrapper]. *)
-let find_call_wrappers ast =
+let find_call_wrappers env ast =
   let rec pat_id (P_aux (p, _)) =
     match p with P_id id -> Some id | P_typ (_, p) | P_var (p, _) -> pat_id p | _ -> None
   in
@@ -208,41 +208,51 @@ let find_call_wrappers ast =
       | Def_aux
           ( Def_fundef (FD_aux (FD_function (_, _, [FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, body), _)), _)]), _)),
             _
-          ) -> (
+          ) ->
           let params =
             match pat with
             | P_aux (P_tuple ps, _) -> List.map pat_id ps
             | P_aux (P_typ (_, P_aux (P_tuple ps, _)), _) -> List.map pat_id ps
             | p -> [pat_id p]
           in
-          let index x =
-            let rec go i = function
-              | Some p :: ps -> if Id.compare p x = 0 then Some i else go (i + 1) ps
-              | None :: ps -> go (i + 1) ps
-              | [] -> None
+          (* One pattern can bind all the arguments as a tuple, and a tuple
+             pattern can match one tuple argument. Then the pattern names are
+             not the arguments, so the function is not a wrapper. *)
+          let arity =
+            match Env.get_val_spec id env with
+            | _, Typ_aux (Typ_fn (arg_typs, _), _) -> Some (List.length arg_typs)
+            | _ | (exception Type_error.Type_error _) -> None
+          in
+          if arity <> Some (List.length params) then wrappers
+          else (
+            let index x =
+              let rec go i = function
+                | Some p :: ps -> if Id.compare p x = 0 then Some i else go (i + 1) ps
+                | None :: ps -> go (i + 1) ps
+                | [] -> None
+              in
+              go 0 params
             in
-            go 0 params
-          in
-          let conv_param e =
-            match call e with
-            | Some (conv, [x]) -> Option.map (fun i -> (conv, i)) (Option.bind (exp_id x) index)
-            | _ -> None
-          in
-          match (call body, Option.bind (exp_id body) index) with
-          | _, Some i -> Bindings.add id (Wrap_param i) wrappers
-          | Some (cmp, [a; b]), _ when Option.is_some (conv_param a) && Option.is_some (conv_param b) -> (
-              match (conv_param a, conv_param b) with
-              | Some (conv, i), Some (conv', j) when Id.compare conv conv' = 0 ->
-                  Bindings.add id (Wrap_cmp (cmp, conv, i, j)) wrappers
-              | _ -> wrappers
-            )
-          | Some (f, args), _ when Id.compare f id <> 0 ->
-              let perm = List.map (fun a -> Option.bind (exp_id a) index) args in
-              if List.for_all Option.is_some perm then
-                Bindings.add id (Wrap_call (f, List.map Option.get perm)) wrappers
-              else wrappers
-          | _ -> wrappers
-        )
+            let conv_param e =
+              match call e with
+              | Some (conv, [x]) -> Option.map (fun i -> (conv, i)) (Option.bind (exp_id x) index)
+              | _ -> None
+            in
+            match (call body, Option.bind (exp_id body) index) with
+            | _, Some i -> Bindings.add id (Wrap_param i) wrappers
+            | Some (cmp, [a; b]), _ when Option.is_some (conv_param a) && Option.is_some (conv_param b) -> (
+                match (conv_param a, conv_param b) with
+                | Some (conv, i), Some (conv', j) when Id.compare conv conv' = 0 ->
+                    Bindings.add id (Wrap_cmp (cmp, conv, i, j)) wrappers
+                | _ -> wrappers
+              )
+            | Some (f, args), _ when Id.compare f id <> 0 ->
+                let perm = List.map (fun a -> Option.bind (exp_id a) index) args in
+                if List.for_all Option.is_some perm then
+                  Bindings.add id (Wrap_call (f, List.map Option.get perm)) wrappers
+                else wrappers
+            | _ -> wrappers
+          )
       | _ -> wrappers
       )
     Bindings.empty ast.Ast_defs.defs
@@ -2643,7 +2653,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let preserve_types = Config.preserve_types
     end))
     in
-    let ctx = { (initial_ctx env effect_info) with call_wrappers = find_call_wrappers ast } in
+    let ctx = { (initial_ctx env effect_info) with call_wrappers = find_call_wrappers env ast } in
     Jibc.compile_ast ctx ast
 
   let rec c_ast_registers ~early = function
