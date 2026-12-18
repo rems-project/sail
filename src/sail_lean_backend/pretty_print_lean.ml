@@ -49,7 +49,7 @@ type context = {
   kid_id_renames : id option KBindings.t;
       (** Associates a kind variable to the corresponding argument of the function, used for implicit arguments. *)
   kid_id_renames_rev : kid Bindings.t;  (** Inverse of the [kid_id_renames] mapping. *)
-  mutable loop_level : int;
+  loop_level : int ref;
   in_sail_monad : bool;  (** Indicates whether we are in an expression of `SailM _` *)
   in_except_monad : document option;
       (** Indicates whether we are in an expression of `ExceptM _ _` what the return type is. *)
@@ -61,7 +61,7 @@ let context_init env global =
     env;
     kid_id_renames = global.kid_id_renames;
     kid_id_renames_rev = global.kid_id_renames_rev;
-    loop_level = 0;
+    loop_level = ref 0;
     in_sail_monad = false;
     in_except_monad = None;
   }
@@ -240,7 +240,13 @@ let is_false e = is_lit e L_false
 (* Adapted from Coq PP *)
 (* These all take a local environment so that they can spot type names that are shadowed by let-bound variables. *)
 let rec doc_nexp ctx env (Nexp_aux (n, l) as nexp) =
-  let rec plussub (Nexp_aux (n, l) as nexp) =
+  let rec ite (Nexp_aux (n, l) as nexp) =
+    match n with
+    | Nexp_if (i, t, e) ->
+        separate space
+          [string "if ("; doc_nconstraint ctx env i; string " : Bool) then"; atomic t; string "else"; atomic e]
+    | _ -> plussub nexp
+  and plussub (Nexp_aux (n, l) as nexp) =
     match n with
     | Nexp_sum (n1, n2) -> separate space [plussub n1; plus; mul n2]
     | Nexp_minus (n1, n2) -> separate space [plussub n1; minus; mul n2]
@@ -253,9 +259,6 @@ let rec doc_nexp ctx env (Nexp_aux (n, l) as nexp) =
     match n with Nexp_exp n -> separate space [string "2"; caret; exp n] | _ -> app nexp
   and app (Nexp_aux (n, l) as nexp) =
     match n with
-    | Nexp_if (i, t, e) ->
-        separate space
-          [string "if ("; doc_nconstraint ctx env i; string " : Bool) then"; atomic t; string "else"; atomic e]
     | Nexp_app (Id_aux (Id "div", _), [n1; n2]) -> separate space [atomic n1; string "/"; atomic n2]
     | Nexp_app (Id_aux (Id "mod", _), [n1; n2]) -> separate space [atomic n1; string "%"; atomic n2]
     | Nexp_app (Id_aux (Id "abs", _), [n1]) -> separate dot [atomic n1; string "natAbs"]
@@ -268,7 +271,7 @@ let rec doc_nexp ctx env (Nexp_aux (n, l) as nexp) =
     | Nexp_sum _ | Nexp_minus _ | Nexp_times _ | Nexp_neg _ | Nexp_exp _ | Nexp_if _
     | Nexp_app (Id_aux (Id ("div" | "mod"), _), [_; _])
     | Nexp_app (Id_aux (Id "abs", _), [_]) ->
-        parens (plussub nexp)
+        parens (ite nexp)
     | _ -> failwith ("NExp " ^ string_of_nexp_con nexp ^ " " ^ string_of_nexp nexp ^ " not translatable yet.")
   in
   atomic nexp
@@ -524,6 +527,11 @@ let fixup_match_id (Id_aux (id, l) as id') =
 
 let rec update_ctx_pat (ctx : context) (P_aux (p, (l, annot)) as pat) =
   match p with
+  | P_id id -> (
+      match captured_typ_var (id, typ_of_pat pat) with
+      | Some (id, kid) -> add_single_kid_id_rename ctx id kid
+      | None -> ctx
+    )
   | P_var (P_aux (P_id id, _), TP_aux (TP_var kid, tp_l)) -> add_single_kid_id_rename ctx id kid
   | P_typ (_, p') | P_as (p', _) | P_var (p', _) -> update_ctx_pat ctx p'
   | P_app (_, pats) | P_vector pats | P_vector_concat pats | P_tuple pats | P_list pats | P_string_append pats ->
@@ -784,8 +792,8 @@ let make_loop_vars ctx extra_binders varstuple =
       (exp_pp, separate space ((string "λ" :: extra_binders) @ [match_pp; string "=>"]))
 
 let name_loop_vars ctx =
-  let ll = ctx.loop_level in
-  ctx.loop_level <- ll + 1;
+  let ll = !(ctx.loop_level) in
+  ctx.loop_level := ll + 1;
   match ll with 0 -> (string "loop_vars", ctx) | _ -> (string "loop_vars_" ^^ string (string_of_int ll), ctx)
 
 let prepend_monad ctx exp doc =
@@ -1280,15 +1288,16 @@ let doc_funcl_init global (FCL_aux (FCL_funcl (id, pexp), annot)) =
     )
   in
   let ctx = context_init env global in
-  let ctx, binders, fixup_binders =
+  let ctx, env, binders, fixup_binders =
     List.fold_left
-      (fun (ctx, bs, fixup_binders) (pat, i, t) ->
+      (fun (ctx, env, bs, fixup_binders) (pat, i, t) ->
         let ctx, d = doc_binder ctx env i t in
         let fixup_binders = add_function_pattern ctx fixup_binders pat i t in
         let ctx = add_path_renamings ~path:(string_of_id i) ctx pat t in
-        (ctx, bs @ [d], fixup_binders)
+        let env = Env.add_local i (Immutable, t) env in
+        (ctx, env, bs @ [d], fixup_binders)
       )
-      (ctx, [], fixup_binders) binders
+      (ctx, env, [], fixup_binders) binders
   in
   let typ_quant_comment = doc_typ_quant_in_comment ctx env tq in
   (* Use auto-implicits for type quanitifiers for now and see if this works *)

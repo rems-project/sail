@@ -195,17 +195,16 @@ let lean_rewrites =
     ("remove_mixed_bitvector_literal_pats", [If_flag opt_disable_matchbv]);
     ("remove_vector_concat", [If_flag opt_disable_matchbv]);
     ("remove_bitvector_pats", [If_flag opt_disable_matchbv]);
-    (* Current Lean constructor limit *)
-    ("split_datatype_constructors", [Int_arg 243]);
-    ("recheck_defs", []);
-    (* ("remove_numeral_pats", []); *)
-    (* ("pattern_literals", [Literal_arg "lem"]); *)
     ("fun_guarded_pats", [If_flag opt_enable_matchbv]);
     ("guarded_pats", [If_flag opt_disable_matchbv]);
     (* ("register_ref_writes", rewrite_register_ref_writes); *)
     ("nexp_ids", []);
     ("split", [String_arg "execute"]);
     ("minimise_recursive_functions", []);
+    (* Current Lean constructor limit; must run after split execute and
+       minimise_recursive_functions so execute splits per instruction *)
+    ("split_datatype_constructors", [Int_arg 243]);
+    ("recheck_defs", []);
     ("remove_bitfield_records", []);
     ("recheck_defs", []);
     (* Put prover regstate generation after removing bitfield records,
