@@ -6,9 +6,6 @@ struct my_type = {
   x : int,
 }
 
-// TODO: the parameter named `my_type` shadows the struct type `my_type` in
-// Lean, so the return type and SailME annotation should qualify `Out.my_type`
-// instead of emitting bare `my_type`.
 val f : (bool, my_type) -> (bool, my_type)
 function f(b, my_type) = {
   (b, my_type)

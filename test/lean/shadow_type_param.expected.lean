@@ -173,11 +173,11 @@ def undefined_my_type (_ : Unit) : SailM my_type := do
   (pure { x := ← (do (undefined_int ())) })
 
 /-- Type quantifiers: k_ex915_ : Bool -/
-def f (b : Bool) (my_type : my_type) : (Bool × my_type) :=
+def f (b : Bool) (my_type : my_type) : (Bool × Out.my_type) :=
   (b, my_type)
 
 /-- Type quantifiers: k_ex916_ : Bool -/
-def g (b : Bool) (my_type : my_type) : (Bool × my_type) :=
+def g (b : Bool) (my_type : my_type) : (Bool × Out.my_type) :=
   if (b : Bool)
   then (true, my_type)
   else (false, my_type)

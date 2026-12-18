@@ -1280,15 +1280,16 @@ let doc_funcl_init global (FCL_aux (FCL_funcl (id, pexp), annot)) =
     )
   in
   let ctx = context_init env global in
-  let ctx, binders, fixup_binders =
+  let ctx, env, binders, fixup_binders =
     List.fold_left
-      (fun (ctx, bs, fixup_binders) (pat, i, t) ->
+      (fun (ctx, env, bs, fixup_binders) (pat, i, t) ->
         let ctx, d = doc_binder ctx env i t in
         let fixup_binders = add_function_pattern ctx fixup_binders pat i t in
         let ctx = add_path_renamings ~path:(string_of_id i) ctx pat t in
-        (ctx, bs @ [d], fixup_binders)
+        let env = Env.add_local i (Immutable, t) env in
+        (ctx, env, bs @ [d], fixup_binders)
       )
-      (ctx, [], fixup_binders) binders
+      (ctx, env, [], fixup_binders) binders
   in
   let typ_quant_comment = doc_typ_quant_in_comment ctx env tq in
   (* Use auto-implicits for type quanitifiers for now and see if this works *)
