@@ -3017,6 +3017,30 @@
           "branch": "then"
         }
       ]
+    },
+    {
+      "name": "to_bytes_le",
+      "operator": false,
+      "pure": true,
+      "bindings": { "c": "sail_to_bytes_le", "cpp": "sail_to_bytes_le" },
+      "type": "forall 'n, 'n > 0. (implicit('n), bits (8 * 'n)) -> vector('n, bits(8))",
+      "ocaml_type": "Z.t -> bits -> bits list",
+      "file": "lib/vector.sail",
+      "conditions": [
+        { "directive": "ifndef", "argument": "_VECTOR", "branch": "then" }
+      ]
+    },
+    {
+      "name": "from_bytes_le",
+      "operator": false,
+      "pure": true,
+      "bindings": { "c": "sail_from_bytes_le", "cpp": "sail_from_bytes_le" },
+      "type": "forall 'n, 'n > 0. (implicit('n), vector('n, bits(8))) -> bits(8 * 'n)",
+      "ocaml_type": "Z.t -> bits list -> bits",
+      "file": "lib/vector.sail",
+      "conditions": [
+        { "directive": "ifndef", "argument": "_VECTOR", "branch": "then" }
+      ]
     }
   ]
 }
