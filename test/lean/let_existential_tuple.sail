@@ -8,9 +8,6 @@ function split_pair(n) = (1, n - 1)
 val make_bits : forall 'w, 'w > 0. int('w) -> bits(8 * 'w)
 function make_bits(w) = sail_zeros(8 * w)
 
-// TODO: `w0 as int('w0)` and `w1 as int('w1)` inside a tuple let-pattern do not
-// record kid-to-id renames in update_ctx_pat, so subsequent type annotations
-// emit unbound `k_w0` and `k_w1` instead of `w0` and `w1`.
 val test_split : forall 'n, 'n >= 2. (bool, int('n)) -> bits(8 * 'n)
 function test_split(flag, n) = {
   let (w0 as int('w0), w1 as int('w1)) = split_pair(n);

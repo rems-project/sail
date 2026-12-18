@@ -179,11 +179,11 @@ def test_split (flag : Bool) (n : Nat) : (BitVec (8 * n)) := ExceptM.run do
   let b0 ← (( do
     if (flag : Bool)
     then throw ((BitVec.zero (8 *i n)) : (BitVec (8 * n)))
-    else (pure (make_bits w0)) ) : ExceptM (BitVec (8 * n)) (BitVec (8 * k_w0)) )
+    else (pure (make_bits w0)) ) : ExceptM (BitVec (8 * n)) (BitVec (8 * w0)) )
   let b1 ← (( do
     if (flag : Bool)
     then throw ((BitVec.zero (8 *i n)) : (BitVec (8 * n)))
-    else (pure (make_bits w1)) ) : ExceptM (BitVec (8 * n)) (BitVec (8 * k_w1)) )
+    else (pure (make_bits w1)) ) : ExceptM (BitVec (8 * n)) (BitVec (8 * w1)) )
   (pure (b1 +++ b0))
 
 def sail_main (_ : Unit) : Unit :=

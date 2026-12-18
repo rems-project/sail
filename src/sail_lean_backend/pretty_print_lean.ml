@@ -524,6 +524,11 @@ let fixup_match_id (Id_aux (id, l) as id') =
 
 let rec update_ctx_pat (ctx : context) (P_aux (p, (l, annot)) as pat) =
   match p with
+  | P_id id -> (
+      match captured_typ_var (id, typ_of_pat pat) with
+      | Some (id, kid) -> add_single_kid_id_rename ctx id kid
+      | None -> ctx
+    )
   | P_var (P_aux (P_id id, _), TP_aux (TP_var kid, tp_l)) -> add_single_kid_id_rename ctx id kid
   | P_typ (_, p') | P_as (p', _) | P_var (p', _) -> update_ctx_pat ctx p'
   | P_app (_, pats) | P_vector pats | P_vector_concat pats | P_tuple pats | P_list pats | P_string_append pats ->
