@@ -435,25 +435,37 @@ end) : CONFIG = struct
     let args = List.map (c_aval ctx) args in
     let extern = if ctx_is_extern id ctx then ctx_get_extern id ctx else failwith "Not extern" in
     let int_cval n = AV_cval (V_lit (V_int (Z.of_int n), CT_fint 64), atom_typ (nint n)) in
+    (* Call k with a length that is a 64-bit machine integer. A variable
+       whose type is narrowed by flow typing can still be stored as a
+       sail_int, so it is first copied to a machine integer. *)
+    let with_fint64_len len k =
+      match len with
+      | AV_cval (c, _) -> if is_fint64 c then k len else no_change
+      | _ when not (try ctyp_equal (convert_typ ctx (aval_typ len)) (CT_fint 64) with _ -> false) -> no_change
+      | AV_id _ -> (
+          let len_typ = aval_typ len in
+          let tmp = ngensym () in
+          match k (AV_id (tmp, Local (Immutable, len_typ))) with
+          | AE_app (Pure_extern _, _, _) as call ->
+              let annot = { loc = Parse_ast.Unknown; env = ctx.local_env; uannot = empty_uannot } in
+              AE_let (Immutable, tmp, len_typ, AE_aux (AE_val len, annot), AE_aux (call, annot), typ)
+          | aexp -> aexp
+        )
+      | _ -> k len
+    in
     (* Zero or sign extend a bitvector of at most 64 bits to a length that is
        not a constant, for example to bits(xlen) with an abstract xlen. *)
     let extend_to_sbits kind arg len =
-      let len_is_fint64 =
-        match len with
-        | AV_cval (c, _) -> is_fint64 c
-        | _ -> (
-            try ctyp_equal (convert_typ ctx (aval_typ len)) (CT_fint 64) with _ -> false
-          )
-      in
       match (arg, try convert_typ ctx typ with _ -> CT_unit) with
-      | AV_cval (v, _), CT_sbits 64 when len_is_fint64 -> (
-          let f suffix = Pure_extern (mk_id ("sail_" ^ kind ^ "_extend_" ^ suffix), Some typ) in
-          match cval_ctyp v with
-          | CT_fbits n when kind = "sign" -> AE_app (f "fbits_sbits", [arg; int_cval n; len], typ)
-          | CT_fbits _ -> AE_app (f "fbits_sbits", [arg; len], typ)
-          | CT_sbits _ -> AE_app (f "sbits_sbits", [arg; len], typ)
-          | _ -> no_change
-        )
+      | AV_cval (v, _), CT_sbits 64 ->
+          with_fint64_len len (fun len ->
+              let f suffix = Pure_extern (mk_id ("sail_" ^ kind ^ "_extend_" ^ suffix), Some typ) in
+              match cval_ctyp v with
+              | CT_fbits n when kind = "sign" -> AE_app (f "fbits_sbits", [arg; int_cval n; len], typ)
+              | CT_fbits _ -> AE_app (f "fbits_sbits", [arg; len], typ)
+              | CT_sbits _ -> AE_app (f "sbits_sbits", [arg; len], typ)
+              | _ -> no_change
+          )
       | _ -> no_change
     in
 
@@ -485,20 +497,17 @@ end) : CONFIG = struct
       )
     (* truncate of a bitvector of at most 64 bits. *)
     | "sail_truncate", [(AV_cval (v, _) as arg); len] -> (
-        let len_is_fint64 =
-          match len with
-          | AV_cval (c, _) -> is_fint64 c
-          | _ -> (
-              try ctyp_equal (convert_typ ctx (aval_typ len)) (CT_fint 64) with _ -> false
-            )
-        in
         match (cval_ctyp v, try convert_typ ctx typ with _ -> CT_unit) with
         | (CT_fbits _ | CT_sbits _), CT_fbits n ->
             AE_val (AV_cval (V_call (Slice n, [v; V_lit (V_int Z.zero, CT_fint 64)]), typ))
-        | CT_fbits _, CT_sbits 64 when len_is_fint64 ->
-            AE_app (Pure_extern (mk_id "sail_truncate_fbits_sbits", Some typ), [arg; len], typ)
-        | CT_sbits _, CT_sbits 64 when len_is_fint64 ->
-            AE_app (Pure_extern (mk_id "sail_truncate_sbits_sbits", Some typ), [arg; len], typ)
+        | CT_fbits _, CT_sbits 64 ->
+            with_fint64_len len (fun len ->
+                AE_app (Pure_extern (mk_id "sail_truncate_fbits_sbits", Some typ), [arg; len], typ)
+            )
+        | CT_sbits _, CT_sbits 64 ->
+            with_fint64_len len (fun len ->
+                AE_app (Pure_extern (mk_id "sail_truncate_sbits_sbits", Some typ), [arg; len], typ)
+            )
         | _ -> no_change
       )
     | "sign_extend", [(AV_cval (v, _) as arg); len] -> (
