@@ -1,0 +1,9 @@
+truncate = 0xF
+zero_extend = 0x90
+sign_extend = 0x90
+truncate = 0xDEF
+zero_extend = 0x090
+sign_extend = 0xF90
+truncate = 0x0123456789ABCDEF
+zero_extend = 0x0000000000000090
+sign_extend = 0xFFFFFFFFFFFFFF90
