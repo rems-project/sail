@@ -33,11 +33,11 @@ abbrev xlen  : Int := 32
 
 abbrev xlen_bytes  : Int := (if ( xlen = 32  : Bool) then 4 else 8)
 
-abbrev cap_size  : Int := (if ( 32 = 32  : Bool) then 4 else 8 * 2)
+abbrev cap_size  : Int := ((if ( 32 = 32  : Bool) then 4 else 8) * 2)
 
-abbrev cap_bits := (BitVec (8 * (if ( 32 = 32  : Bool) then 4 else 8 * 2)))
+abbrev cap_bits := (BitVec (8 * ((if ( 32 = 32  : Bool) then 4 else 8) * 2)))
 
-abbrev sum_bits := (BitVec (if ( xlen = 32  : Bool) then 4 else 8 + 4))
+abbrev sum_bits := (BitVec ((if ( xlen = 32  : Bool) then 4 else 8) + 4))
 
 abbrev Register := PEmpty
 abbrev RegisterType : Register -> Type := PEmpty.elim
@@ -175,10 +175,10 @@ def concat_str_bits (str : String) (x : (BitVec k_n)) : String :=
 def concat_str_dec (str : String) (x : Int) : String :=
   (HAppend.hAppend str (Int.repr x))
 
-def check_cap_bits (x : (BitVec (8 * (if ( 32 = 32  : Bool) then 4 else 8 * 2)))) : (BitVec 64) :=
+def check_cap_bits (x : (BitVec (8 * ((if ( 32 = 32  : Bool) then 4 else 8) * 2)))) : (BitVec 64) :=
   x
 
-def check_sum_bits (x : (BitVec (if ( 32 = 32  : Bool) then 4 else 8 + 4))) : (BitVec 8) :=
+def check_sum_bits (x : (BitVec ((if ( 32 = 32  : Bool) then 4 else 8) + 4))) : (BitVec 8) :=
   x
 
 def initialize_registers (_ : Unit) : Unit :=
