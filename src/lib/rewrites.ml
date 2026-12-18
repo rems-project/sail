@@ -1069,7 +1069,19 @@ let rewrite_toplevel_guarded_clauses fun_only mk_fallthrough l env pat_typ typ
               let else_exp =
                 if equiv_pats current_pat pat' then
                   if_exp fallthrough (exp :: path_constraints) current_pat current_env (c' :: cs)
-                else case_exp (pat_to_exp env current_pat) (typ_of body') (group fallthrough (c' :: cs))
+                else (
+                  let cs' = group fallthrough (c' :: cs) in
+                  let covers_current (pat, _, _) = Option.is_some (subsumes_pat pat current_pat) in
+                  let complete =
+                    List.exists covers_current cs'
+                    || pats_complete l env
+                         (List.map (fun (pat, body, annot) -> Pat_aux (Pat_exp (pat, body), annot)) cs')
+                         (typ_of_pat current_pat)
+                  in
+                  let overlapping_clause (pat, _, _) = not (disjoint_pat env current_pat pat) in
+                  let fallthrough = if complete then [] else List.filter overlapping_clause fallthrough in
+                  case_exp (pat_to_exp env current_pat) (typ_of body') (cs' @ fallthrough)
+                )
               in
               annot_exp (E_if (exp, body, else_exp)) (fst annot).loc env (typ_of body)
           | None -> body
