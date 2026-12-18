@@ -93,6 +93,13 @@ class ExecCTests(_ExecCBase):
             "undefined behavior sanitised", "-O2 -fsanitize=undefined", "-O", False
         )
         self._run_c_tests("address sanitised", "-O2 -fsanitize=address -g", "-O", False)
+        self._run_c_tests(
+            "__int128 undefined behavior sanitised",
+            "-O2 -fsanitize=undefined",
+            "-O --c-int128",
+            False,
+        )
+        self._run_c_tests("unoptimized C with __int128", "", "--c-int128", False)
 
 
 @suite("exec.cpp", _SUITE_DIR)
@@ -128,6 +135,15 @@ class ExecCppTests(_ExecCBase):
             "-O2",
             "-O",
             True,
+            compiler="c++",
+            actually_cpp=True,
+            expected_failures=self._xfails,
+        )
+        self._run_c_tests(
+            "optimized C++ with __int128",
+            "-O2",
+            "-O --c-int128",
+            False,
             compiler="c++",
             actually_cpp=True,
             expected_failures=self._xfails,
@@ -281,6 +297,7 @@ class ExecLemMwordsTests(ExecLemTests):
         "get_slice_int.sail": "need to inline function (or at least propagate the value in the types) to obtain bitvector size",
         "hex_bits_backwards.sail": "function with unknown bitvector size; --auto-mono ought to complain",
         "lib_hex_bits_signed.sail": "function with unknown bitvector size; --auto-mono ought to complain",
+        "int128_range.sail": "--auto-mono does not handle a struct with constant range bounds",
         "issue136.sail": "bug: complains about false dependency on recursive call",
         "issue429.sail": "need datatype cast after size test",
         "mini_builtins.sail": "unsupported zero-length bitvector",

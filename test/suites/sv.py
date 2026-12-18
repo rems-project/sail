@@ -38,6 +38,7 @@ skip_tests = {
     "top_let_bind",
     "extend_sbits",  # unsupported builtins
     "bits_int_add",  # bits plus integer is not truncated to a variable length
+    "int128_range",  # integers have 128 bits, so (2^64 - 1)^2 overflows
 }
 
 
