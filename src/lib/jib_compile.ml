@@ -2328,6 +2328,16 @@ module Make (C : CONFIG) = struct
         in
         let ctx' = { ctx with local_env = Env.add_typquant (id_loc id) quant ctx.local_env } in
         let arg_ctyps, ret_ctyp = (List.map (ctyp_of_typ ctx') arg_typs, ctyp_of_typ ctx' ret_typ) in
+        (* Externs take integers wider than 64 bits as arbitrary-precision
+           integers, so that their interface does not change with --c-int128. *)
+        let rec extern_ctyp = function
+          | CT_fint n when n > 64 -> CT_lint
+          | CT_tup ctyps -> CT_tup (List.map extern_ctyp ctyps)
+          | ctyp -> ctyp
+        in
+        let arg_ctyps, ret_ctyp =
+          if Option.is_some extern then (List.map extern_ctyp arg_ctyps, extern_ctyp ret_ctyp) else (arg_ctyps, ret_ctyp)
+        in
         ( Compiled [CDef_aux (CDef_val (id, params, arg_ctyps, ret_ctyp, extern), def_annot)],
           {
             ctx with
