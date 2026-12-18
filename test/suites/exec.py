@@ -286,6 +286,7 @@ class ExecLemMwordsTests(ExecLemTests):
         "mini_builtins.sail": "unsupported zero-length bitvector",
         "nexp_simp_euclidian.sail": "type abbrev issue",
         "outcome_impl.sail": "outside of monomorphisation's scope (but gives poor error message)",
+        "sbits_narrowed_len.sail": "--auto-mono cannot split a length of type int",
         "small_slice.sail": "need to inline function (or at least propagate the value in the types) to obtain bitvector size",
         "test_mono_rewrites.sail": "the tests are outside scope of monomorphisation (would need to be inlined)",
         "tuple_tuple_lexp.sail": "BUG: letbind_effects has name capturing problems",
