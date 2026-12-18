@@ -972,6 +972,205 @@ end
 
 let remove_stack_clears ctx = visit_cdefs (new Remove_stack_clears.visitor ctx)
 
+(** Specialize functions on constant enum arguments.
+
+    For a call [f(C)], where [f] has one enum parameter and [C] is a constant member of that enum, generate a copy [f#C]
+    of [f]. Its body is the body of [f] with the parameter replaced by [C]. The tests on the parameter then have
+    constant results, so the copy keeps only the code that [f] runs for [C]. Calls in the copy with constant enum
+    arguments are specialized too. The copy has the same type as [f], so it needs no other changes. *)
+module Specialize_enum_calls = struct
+  let rec fold_cval cval =
+    match cval with
+    | V_call (((Eq | Neq) as op), [a; b]) -> (
+        match (fold_cval a, fold_cval b) with
+        | V_lit (V_member x, _), V_lit (V_member y, _) ->
+            let eq = Id.compare x y = 0 in
+            V_lit (V_bool (if op = Eq then eq else not eq), CT_bool)
+        | a, b -> V_call (op, [a; b])
+      )
+    | V_call (Bnot, [a]) -> (
+        match fold_cval a with V_lit (V_bool b, _) -> V_lit (V_bool (not b), CT_bool) | a -> V_call (Bnot, [a])
+      )
+    | V_call (((Band | Bor) as op), args) ->
+        (* true decides an or, and false decides an and *)
+        let decides = op = Bor in
+        let args = List.map fold_cval args in
+        if List.exists (function V_lit (V_bool b, _) -> b = decides | _ -> false) args then
+          V_lit (V_bool decides, CT_bool)
+        else (
+          match List.filter (function V_lit (V_bool _, _) -> false | _ -> true) args with
+          | [] -> V_lit (V_bool (not decides), CT_bool)
+          | [a] -> a
+          | args -> V_call (op, args)
+        )
+    | _ -> cval
+
+  let fold_jumps instrs =
+    List.filter_map
+      (function
+        | I_aux (I_jump (cval, label), aux) -> (
+            match fold_cval cval with
+            | V_lit (V_bool true, _) -> Some (I_aux (I_goto label, aux))
+            | V_lit (V_bool false, _) -> None
+            | cval -> Some (I_aux (I_jump (cval, label), aux))
+          )
+        | instr -> Some instr
+        )
+      instrs
+
+  (* Remove the instructions of a flat function body that no path from the
+     start reaches. A dead loop keeps its label, because its own jump back
+     uses it, so removing code only after a goto is not sufficient. *)
+  let remove_unreachable instrs =
+    let instrs = Array.of_list instrs in
+    let n = Array.length instrs in
+    let labels = Hashtbl.create 16 in
+    Array.iteri (fun i -> function I_aux (I_label label, _) -> Hashtbl.replace labels label i | _ -> ()) instrs;
+    let target label = Hashtbl.find_opt labels label in
+    let reachable = Array.make n false in
+    let work = Stack.create () in
+    let push i = if i < n && not reachable.(i) then Stack.push i work in
+    push 0;
+    while not (Stack.is_empty work) do
+      let i = Stack.pop work in
+      if not reachable.(i) then (
+        reachable.(i) <- true;
+        match instrs.(i) with
+        | I_aux (I_goto label, _) -> Option.iter push (target label)
+        | I_aux (I_jump (_, label), _) ->
+            Option.iter push (target label);
+            push (i + 1)
+        | I_aux ((I_end _ | I_return _), _) -> ()
+        | _ -> push (i + 1)
+      )
+    done;
+    Array.to_list instrs |> List.filteri (fun i _ -> reachable.(i))
+
+  let spec_id f m = mk_id (string_of_id f ^ "#" ^ string_of_id m)
+
+  let specialize ctx cdefs =
+    let vals = ref Bindings.empty and funs = ref Bindings.empty in
+    List.iter
+      (function
+        | CDef_aux (CDef_val (id, _, [(CT_enum _ as ctyp)], _, None), _) -> vals := Bindings.add id ctyp !vals
+        | CDef_aux (CDef_fundef (id, ret, [param], body), annot) ->
+            funs := Bindings.add id (ret, param, body, annot) !funs
+        | _ -> ()
+        )
+      cdefs;
+    (* The parameter must not be written or declared again in the body. *)
+    let candidate f =
+      match (Bindings.find_opt f !vals, Bindings.find_opt f !funs) with
+      | Some ctyp, Some (_, param, body, _) ->
+          let ok = ref true in
+          List.iter
+            (iter_instr (function
+              | I_aux ((I_decl (_, id) | I_init (_, id, _) | I_reset (_, id) | I_reinit (_, id, _)), _)
+                when Name.compare id param = 0 ->
+                  ok := false
+              | instr -> if NameSet.mem param (instr_writes ~direct:true instr) then ok := false
+              ))
+            body;
+          if !ok then Some ctyp else None
+      | _ -> None
+    in
+    let candidates = Hashtbl.create 64 in
+    let is_candidate f =
+      match Hashtbl.find_opt candidates (string_of_id f) with
+      | Some r -> r
+      | None ->
+          let r = candidate f in
+          Hashtbl.add candidates (string_of_id f) r;
+          r
+    in
+    let size instrs =
+      let n = ref 0 in
+      List.iter (iter_instr (fun _ -> incr n)) instrs;
+      !n
+    in
+    (* Keep a copy only if it is at most half the size of f. This limits the
+       growth in code size. *)
+    let pruned = Hashtbl.create 64 and queue = Queue.create () in
+    let try_specialize f m =
+      let key = string_of_id (spec_id f m) in
+      match Hashtbl.find_opt pruned key with
+      | Some body -> Option.is_some body
+      | None ->
+          let ctyp = Option.get (is_candidate f) in
+          let _, param, body, _ = Bindings.find f !funs in
+          let subst = function
+            | V_id (id, _) when Name.compare id param = 0 -> V_lit (V_member m, ctyp)
+            | cval -> cval
+          in
+          let body' =
+            List.map (map_instr_cval subst) body
+            |> Jib_optimize.flatten_instrs |> fold_jumps |> remove_unreachable |> Jib_optimize.remove_dead_code
+          in
+          let body' = if 2 * size body' <= size body then Some body' else None in
+          Hashtbl.add pruned key body';
+          if Option.is_some body' then Queue.add (f, m) queue;
+          Option.is_some body'
+    in
+    let rewrite_calls body =
+      map_instr_list
+        (function
+          | I_aux (I_funcall (cr, Call, (f, []), [(V_lit (V_member m, _) as arg)]), aux)
+            when is_candidate f <> None && try_specialize f m ->
+              I_aux (I_funcall (cr, Call, (spec_id f m, []), [arg]), aux)
+          | instr -> instr
+          )
+        body
+    in
+    let cdefs =
+      List.map
+        (function
+          | CDef_aux (CDef_fundef (id, ret, args, body), annot) ->
+              CDef_aux (CDef_fundef (id, ret, args, rewrite_calls body), annot)
+          | cdef -> cdef
+          )
+        cdefs
+    in
+    let new_defs = ref Bindings.empty in
+    while not (Queue.is_empty queue) do
+      let f, m = Queue.pop queue in
+      let ret, param, _, annot = Bindings.find f !funs in
+      let body = rewrite_calls (Option.get (Hashtbl.find pruned (string_of_id (spec_id f m)))) in
+      let def = CDef_aux (CDef_fundef (spec_id f m, ret, [param], body), annot) in
+      let prev = Option.value ~default:[] (Bindings.find_opt f !new_defs) in
+      new_defs := Bindings.add f (def :: prev) !new_defs
+    done;
+    let valspecs =
+      Bindings.fold
+        (fun f defs valspecs ->
+          List.fold_left
+            (fun valspecs -> function
+              | CDef_aux (CDef_fundef (sid, _, _, _), _) -> Bindings.add sid (Bindings.find f valspecs) valspecs
+              | _ -> valspecs
+              )
+            valspecs defs
+        )
+        !new_defs ctx.valspecs
+    in
+    ( { ctx with valspecs },
+      List.concat_map
+        (function
+          | CDef_aux (CDef_val (id, kids, ctyps, ret, extern), annot) as cdef when Bindings.mem id !new_defs ->
+              cdef
+              :: List.rev_map
+                   (function
+                     | CDef_aux (CDef_fundef (sid, _, _, _), _) ->
+                         CDef_aux (CDef_val (sid, kids, ctyps, ret, extern), annot)
+                     | _ -> assert false
+                     )
+                   (Bindings.find id !new_defs)
+          | CDef_aux (CDef_fundef (id, _, _, _), _) as cdef when Bindings.mem id !new_defs ->
+              cdef :: List.rev (Bindings.find id !new_defs)
+          | cdef -> [cdef]
+          )
+        cdefs
+    )
+end
+
 let optimize ~have_rts ctx recursive_functions cdefs =
   let nothing cdefs = cdefs in
   cdefs
@@ -2719,6 +2918,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let cdefs, ctx = jib_of_ast env effect_info ast in
       (* let cdefs', _ = Jib_optimize.remove_tuples cdefs ctx in *)
       let cdefs = insert_heap_returns ctx Bindings.empty cdefs in
+      let ctx, cdefs = if !optimize_alias then Specialize_enum_calls.specialize ctx cdefs else (ctx, cdefs) in
 
       let recursive_functions = get_recursive_functions cdefs in
       let cdefs = optimize ~have_rts:(not Config.no_rts) ctx recursive_functions cdefs in
