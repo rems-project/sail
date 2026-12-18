@@ -194,6 +194,69 @@ let c_switch ?(default = false) cond cases =
       ^^ (if default then hardline ^^ string "default" ^^ colon ^^ space ^^ string "break" ^^ semi else empty)
       ^^ hardline ^^ rbrace
 
+(* Find the small wrapper functions in [ast]. See [Jib_compile.call_wrapper]. *)
+let find_call_wrappers env ast =
+  let rec pat_id (P_aux (p, _)) =
+    match p with P_id id -> Some id | P_typ (_, p) | P_var (p, _) -> pat_id p | _ -> None
+  in
+  let rec exp_id (E_aux (e, _)) = match e with E_id id -> Some id | E_typ (_, e) -> exp_id e | _ -> None in
+  let rec call (E_aux (e, _)) =
+    match e with E_app (f, args) -> Some (f, args) | E_typ (_, e) | E_block [e] -> call e | _ -> None
+  in
+  List.fold_left
+    (fun wrappers -> function
+      | Def_aux
+          ( Def_fundef (FD_aux (FD_function (_, _, [FCL_aux (FCL_funcl (id, Pat_aux (Pat_exp (pat, body), _)), _)]), _)),
+            _
+          ) ->
+          let params =
+            match pat with
+            | P_aux (P_tuple ps, _) -> List.map pat_id ps
+            | P_aux (P_typ (_, P_aux (P_tuple ps, _)), _) -> List.map pat_id ps
+            | p -> [pat_id p]
+          in
+          (* One pattern can bind all the arguments as a tuple, and a tuple
+             pattern can match one tuple argument. Then the pattern names are
+             not the arguments, so the function is not a wrapper. *)
+          let arity =
+            match Env.get_val_spec id env with
+            | _, Typ_aux (Typ_fn (arg_typs, _), _) -> Some (List.length arg_typs)
+            | _ | (exception Type_error.Type_error _) -> None
+          in
+          if arity <> Some (List.length params) then wrappers
+          else (
+            let index x =
+              let rec go i = function
+                | Some p :: ps -> if Id.compare p x = 0 then Some i else go (i + 1) ps
+                | None :: ps -> go (i + 1) ps
+                | [] -> None
+              in
+              go 0 params
+            in
+            let conv_param e =
+              match call e with
+              | Some (conv, [x]) -> Option.map (fun i -> (conv, i)) (Option.bind (exp_id x) index)
+              | _ -> None
+            in
+            match (call body, Option.bind (exp_id body) index) with
+            | _, Some i -> Bindings.add id (Wrap_param i) wrappers
+            | Some (cmp, [a; b]), _ when Option.is_some (conv_param a) && Option.is_some (conv_param b) -> (
+                match (conv_param a, conv_param b) with
+                | Some (conv, i), Some (conv', j) when Id.compare conv conv' = 0 ->
+                    Bindings.add id (Wrap_cmp (cmp, conv, i, j)) wrappers
+                | _ -> wrappers
+              )
+            | Some (f, args), _ when Id.compare f id <> 0 ->
+                let perm = List.map (fun a -> Option.bind (exp_id a) index) args in
+                if List.for_all Option.is_some perm then
+                  Bindings.add id (Wrap_call (f, List.map Option.get perm)) wrappers
+                else wrappers
+            | _ -> wrappers
+          )
+      | _ -> wrappers
+      )
+    Bindings.empty ast.Ast_defs.defs
+
 module C_config (Opts : sig
   val branch_coverage : out_channel option
   val assert_to_exception : bool
@@ -596,9 +659,61 @@ end) : CONFIG = struct
   let analyze_primop ctx id args typ =
     let no_change = AE_app (id, args, typ) in
     match id with
-    | Sail_function id ->
-        if !optimize_primops then (try analyze_primop' ctx id args typ with Failure _ | Z.Overflow -> no_change)
-        else no_change
+    | Sail_function id when !optimize_primops -> (
+        let try_primop id args = try Some (analyze_primop' ctx id args typ) with Failure _ | Z.Overflow -> None in
+        match try_primop id args with
+        | Some aexp -> aexp
+        | None -> (
+            (* For a wrapper of an extern, try the peepholes of the extern. *)
+            match Bindings.find_opt id ctx.call_wrappers with
+            | Some (Wrap_param i) when i < List.length args -> (
+                match c_aval ctx (List.nth args i) with AV_cval (v, _) -> AE_val (AV_cval (v, typ)) | _ -> no_change
+              )
+            | Some (Wrap_cmp (cmp, conv, i, j))
+              when ctx_is_extern cmp ctx && ctx_is_extern conv ctx && i < List.length args && j < List.length args -> (
+                (* Compare two bitvectors of at most 64 bits without a
+                   conversion to integers. *)
+                let cmp_name =
+                  match ctx_get_extern cmp ctx with
+                  | "lt" -> Some "lt"
+                  | "lteq" -> Some "lteq"
+                  | "gt" -> Some "gt"
+                  | "gteq" -> Some "gteq"
+                  | "eq_int" -> Some "eq"
+                  | _ -> None
+                in
+                let sign =
+                  match ctx_get_extern conv ctx with
+                  | "sail_unsigned" -> Some "u"
+                  | "sail_signed" -> Some "s"
+                  | _ -> None
+                in
+                let x = List.nth args i and y = List.nth args j in
+                match (cmp_name, sign, c_aval ctx x, c_aval ctx y) with
+                | Some c, Some sign, (AV_cval (vx, _) as x), (AV_cval (vy, _) as y)
+                  when ctyp_equal (cval_ctyp vx) (cval_ctyp vy) -> (
+                    let f suffix = Pure_extern (mk_id ("sail_cmp_" ^ c ^ "_" ^ sign ^ "_" ^ suffix), Some typ) in
+                    match cval_ctyp vx with
+                    | CT_fbits n when sign = "s" ->
+                        AE_app
+                          (f "fbits", [x; y; AV_cval (V_lit (V_int (Z.of_int n), CT_fint 64), atom_typ (nint n))], typ)
+                    | CT_fbits _ -> AE_app (f "fbits", [x; y], typ)
+                    | CT_sbits _ -> AE_app (f "sbits", [x; y], typ)
+                    | _ -> no_change
+                  )
+                | _ -> no_change
+              )
+            | Some (Wrap_call (f, perm)) when ctx_is_extern f ctx && List.for_all (fun i -> i < List.length args) perm
+              -> (
+                let args' = List.map (List.nth args) perm in
+                match try_primop f args' with
+                | Some (AE_app (Sail_function f', _, _)) when Id.compare f f' = 0 -> no_change
+                | Some aexp -> aexp
+                | None -> no_change
+              )
+            | _ -> no_change
+          )
+      )
     | _ -> no_change
 
   let optimize_anf ctx aexp = analyze_functions ctx analyze_primop (c_literals ctx aexp)
@@ -2538,7 +2653,7 @@ module Codegen (Config : CODEGEN_CONFIG) = struct
       let preserve_types = Config.preserve_types
     end))
     in
-    let ctx = initial_ctx env effect_info in
+    let ctx = { (initial_ctx env effect_info) with call_wrappers = find_call_wrappers env ast } in
     Jibc.compile_ast ctx ast
 
   let rec c_ast_registers ~early = function

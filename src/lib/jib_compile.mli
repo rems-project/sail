@@ -72,6 +72,13 @@ val opt_memo_cache : bool ref
 *)
 type abstract_type_initialised = Initialised | Uninitialised
 
+(** Small wrapper functions. [Wrap_call (f, perm)] is a function whose body is only a call to [f], with the parameters
+    as arguments in some order, for example [zero_extend(m, v) = sail_zero_extend(v, m)]. [perm] gives the parameter
+    index for each argument of [f]. [Wrap_param i] is a function that returns its parameter [i], for example
+    [__id(x) = x]. [Wrap_cmp (cmp, conv, i, j)] is a function whose body is [cmp(conv(x_i), conv(x_j))], for example
+    [operator <=_u(x, y) = unsigned(x) <= unsigned(y)]. *)
+type call_wrapper = Wrap_call of id * int list | Wrap_param of int | Wrap_cmp of id * id * int * int
+
 (** Dynamic context for compiling Sail to Jib. We need to pass a (global) typechecking environment given by checking the
     full AST. *)
 type ctx = {
@@ -93,6 +100,7 @@ type ctx = {
   no_static : bool;
   coverage_override : bool;
   def_annot : unit def_annot option;
+  call_wrappers : call_wrapper Bindings.t;
 }
 
 val ctx_is_extern : id -> ctx -> bool

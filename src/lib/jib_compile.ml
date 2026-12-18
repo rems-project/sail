@@ -93,6 +93,8 @@ let iblock1 = function [instr] -> instr | instrs -> iblock instrs
 
 type abstract_type_initialised = Initialised | Uninitialised
 
+type call_wrapper = Wrap_call of id * int list | Wrap_param of int | Wrap_cmp of id * id * int * int
+
 (** The context type contains two type-checking environments. ctx.local_env contains the closest typechecking
     environment, usually from the expression we are compiling, whereas ctx.tc_env is the global type checking
     environment from type-checking the entire AST. We also keep track of local variables in ctx.locals, so we know when
@@ -116,6 +118,7 @@ type ctx = {
   no_static : bool;
   coverage_override : bool;
   def_annot : unit def_annot option;
+  call_wrappers : call_wrapper Bindings.t;
 }
 
 let letbind_ids ctx =
@@ -181,6 +184,7 @@ let initial_ctx ?for_target env effect_info =
     no_static = false;
     coverage_override = true;
     def_annot = None;
+    call_wrappers = Bindings.empty;
   }
 
 let instantiate_polymorphic_type ~at:l typ_id ctyps type_info =
