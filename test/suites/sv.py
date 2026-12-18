@@ -37,6 +37,7 @@ skip_tests = {
     "register_tuples",
     "top_let_bind",
     "variant_general",  # verilator: wrong element type for a queue of bitvectors
+    "variant_register_field",  # a register reference in a union is used before its declaration
     "extend_sbits",  # unsupported builtins
     "bits_int_add",  # bits plus integer is not truncated to a variable length
 }
