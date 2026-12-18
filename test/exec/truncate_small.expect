@@ -1,0 +1,13 @@
+truncate = 0b0
+truncate = 0x210
+truncate = 0b111111011011100101110101001100001110110010101000011001000010000
+truncate = 0xFEDCBA9876543210
+truncate = 0xC
+truncate = 0b101
+b = 0x3210
+c = 0xFEDCBA9876543210
+truncate 8 = 0x10
+truncate 8 = 0x34
+truncate 8 = 0xFF
+truncate64 = 0xF
+truncate64 = 0x0123456789ABCDEF

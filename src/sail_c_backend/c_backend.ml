@@ -483,6 +483,24 @@ end) : CONFIG = struct
             AE_val (AV_cval (V_call (Zero_extend (Z.to_int n), [v]), typ))
         | _ -> extend_to_sbits "zero" arg len
       )
+    (* truncate of a bitvector of at most 64 bits. *)
+    | "sail_truncate", [(AV_cval (v, _) as arg); len] -> (
+        let len_is_fint64 =
+          match len with
+          | AV_cval (c, _) -> is_fint64 c
+          | _ -> (
+              try ctyp_equal (convert_typ ctx (aval_typ len)) (CT_fint 64) with _ -> false
+            )
+        in
+        match (cval_ctyp v, try convert_typ ctx typ with _ -> CT_unit) with
+        | (CT_fbits _ | CT_sbits _), CT_fbits n ->
+            AE_val (AV_cval (V_call (Slice n, [v; V_lit (V_int Z.zero, CT_fint 64)]), typ))
+        | CT_fbits _, CT_sbits 64 when len_is_fint64 ->
+            AE_app (Pure_extern (mk_id "sail_truncate_fbits_sbits", Some typ), [arg; len], typ)
+        | CT_sbits _, CT_sbits 64 when len_is_fint64 ->
+            AE_app (Pure_extern (mk_id "sail_truncate_sbits_sbits", Some typ), [arg; len], typ)
+        | _ -> no_change
+      )
     | "sign_extend", [(AV_cval (v, _) as arg); len] -> (
         match destruct_bitvector ctx.tc_env typ with
         | Some (Nexp_aux (Nexp_constant n, _)) when Z.leq n (Z.of_int 64) ->
