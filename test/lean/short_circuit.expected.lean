@@ -239,8 +239,8 @@ def in_condition (b : Bool) : SailM Int := do
 
 /-- Type quantifiers: k_ex1692_ : Bool -/
 def in_let (b : Bool) : SailM Bool := do
-  let x ← do ((pure b) <&&> (do (bump ())))
-  let y ← do ((pure x) <||> (do (boom ())))
+  let x ← ((pure b) <&&> (do (bump ())))
+  let y ← ((pure x) <||> (do (boom ())))
   (pure (x && y))
 
 /-- Type quantifiers: k_ex1693_ : Bool -/

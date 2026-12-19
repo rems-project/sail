@@ -676,7 +676,7 @@ def _update_S2PIRType_bits (v : (BitVec 64)) (x : (BitVec 64)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v (64 -i 1) 0 x)
 
 def _set_MAIRType_bits (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 64)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_bits r v)
 
 def _get_S1PIRType_bits (v : (BitVec 64)) : (BitVec 64) :=
@@ -686,11 +686,11 @@ def _get_S2PIRType_bits (v : (BitVec 64)) : (BitVec 64) :=
   (Sail.BitVec.extractLsb v (64 -i 1) 0)
 
 def _set_S1PIRType_bits (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 64)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_bits r v)
 
 def _set_S2PIRType_bits (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 64)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_bits r v)
 
 def _get_MAIRType_Attr0 (v : (BitVec 64)) : (BitVec 8) :=
@@ -700,7 +700,7 @@ def _update_MAIRType_Attr0 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 7 0 x)
 
 def _set_MAIRType_Attr0 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr0 r v)
 
 def _get_MAIRType_Attr1 (v : (BitVec 64)) : (BitVec 8) :=
@@ -710,7 +710,7 @@ def _update_MAIRType_Attr1 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 15 8 x)
 
 def _set_MAIRType_Attr1 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr1 r v)
 
 def _get_MAIRType_Attr2 (v : (BitVec 64)) : (BitVec 8) :=
@@ -720,7 +720,7 @@ def _update_MAIRType_Attr2 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 23 16 x)
 
 def _set_MAIRType_Attr2 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr2 r v)
 
 def _get_MAIRType_Attr3 (v : (BitVec 64)) : (BitVec 8) :=
@@ -730,7 +730,7 @@ def _update_MAIRType_Attr3 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 31 24 x)
 
 def _set_MAIRType_Attr3 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr3 r v)
 
 def _get_MAIRType_Attr4 (v : (BitVec 64)) : (BitVec 8) :=
@@ -740,7 +740,7 @@ def _update_MAIRType_Attr4 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 39 32 x)
 
 def _set_MAIRType_Attr4 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr4 r v)
 
 def _get_MAIRType_Attr5 (v : (BitVec 64)) : (BitVec 8) :=
@@ -750,7 +750,7 @@ def _update_MAIRType_Attr5 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 47 40 x)
 
 def _set_MAIRType_Attr5 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr5 r v)
 
 def _get_MAIRType_Attr6 (v : (BitVec 64)) : (BitVec 8) :=
@@ -760,7 +760,7 @@ def _update_MAIRType_Attr6 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 55 48 x)
 
 def _set_MAIRType_Attr6 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr6 r v)
 
 def _get_MAIRType_Attr7 (v : (BitVec 64)) : (BitVec 8) :=
@@ -770,7 +770,7 @@ def _update_MAIRType_Attr7 (v : (BitVec 64)) (x : (BitVec 8)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 63 56 x)
 
 def _set_MAIRType_Attr7 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 8)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_MAIRType_Attr7 r v)
 
 def undefined_S1PIRType (_ : Unit) : SailM (BitVec 64) := do
@@ -789,14 +789,14 @@ def _update_S2PIRType_Perm0 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 3 0 x)
 
 def _set_S1PIRType_Perm0 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm0 r v)
 
 def _get_S2PIRType_Perm0 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 3 0)
 
 def _set_S2PIRType_Perm0 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm0 r v)
 
 def _get_S1PIRType_Perm1 (v : (BitVec 64)) : (BitVec 4) :=
@@ -809,14 +809,14 @@ def _update_S2PIRType_Perm1 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 7 4 x)
 
 def _set_S1PIRType_Perm1 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm1 r v)
 
 def _get_S2PIRType_Perm1 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 7 4)
 
 def _set_S2PIRType_Perm1 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm1 r v)
 
 def _get_S1PIRType_Perm10 (v : (BitVec 64)) : (BitVec 4) :=
@@ -829,14 +829,14 @@ def _update_S2PIRType_Perm10 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 43 40 x)
 
 def _set_S1PIRType_Perm10 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm10 r v)
 
 def _get_S2PIRType_Perm10 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 43 40)
 
 def _set_S2PIRType_Perm10 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm10 r v)
 
 def _get_S1PIRType_Perm11 (v : (BitVec 64)) : (BitVec 4) :=
@@ -849,14 +849,14 @@ def _update_S2PIRType_Perm11 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 47 44 x)
 
 def _set_S1PIRType_Perm11 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm11 r v)
 
 def _get_S2PIRType_Perm11 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 47 44)
 
 def _set_S2PIRType_Perm11 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm11 r v)
 
 def _get_S1PIRType_Perm12 (v : (BitVec 64)) : (BitVec 4) :=
@@ -869,14 +869,14 @@ def _update_S2PIRType_Perm12 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 51 48 x)
 
 def _set_S1PIRType_Perm12 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm12 r v)
 
 def _get_S2PIRType_Perm12 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 51 48)
 
 def _set_S2PIRType_Perm12 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm12 r v)
 
 def _get_S1PIRType_Perm13 (v : (BitVec 64)) : (BitVec 4) :=
@@ -889,14 +889,14 @@ def _update_S2PIRType_Perm13 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 55 52 x)
 
 def _set_S1PIRType_Perm13 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm13 r v)
 
 def _get_S2PIRType_Perm13 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 55 52)
 
 def _set_S2PIRType_Perm13 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm13 r v)
 
 def _get_S1PIRType_Perm14 (v : (BitVec 64)) : (BitVec 4) :=
@@ -909,14 +909,14 @@ def _update_S2PIRType_Perm14 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 59 56 x)
 
 def _set_S1PIRType_Perm14 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm14 r v)
 
 def _get_S2PIRType_Perm14 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 59 56)
 
 def _set_S2PIRType_Perm14 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm14 r v)
 
 def _get_S1PIRType_Perm15 (v : (BitVec 64)) : (BitVec 4) :=
@@ -929,14 +929,14 @@ def _update_S2PIRType_Perm15 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 63 60 x)
 
 def _set_S1PIRType_Perm15 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm15 r v)
 
 def _get_S2PIRType_Perm15 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 63 60)
 
 def _set_S2PIRType_Perm15 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm15 r v)
 
 def _get_S1PIRType_Perm2 (v : (BitVec 64)) : (BitVec 4) :=
@@ -949,14 +949,14 @@ def _update_S2PIRType_Perm2 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 11 8 x)
 
 def _set_S1PIRType_Perm2 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm2 r v)
 
 def _get_S2PIRType_Perm2 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 11 8)
 
 def _set_S2PIRType_Perm2 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm2 r v)
 
 def _get_S1PIRType_Perm3 (v : (BitVec 64)) : (BitVec 4) :=
@@ -969,14 +969,14 @@ def _update_S2PIRType_Perm3 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 15 12 x)
 
 def _set_S1PIRType_Perm3 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm3 r v)
 
 def _get_S2PIRType_Perm3 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 15 12)
 
 def _set_S2PIRType_Perm3 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm3 r v)
 
 def _get_S1PIRType_Perm4 (v : (BitVec 64)) : (BitVec 4) :=
@@ -989,14 +989,14 @@ def _update_S2PIRType_Perm4 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 19 16 x)
 
 def _set_S1PIRType_Perm4 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm4 r v)
 
 def _get_S2PIRType_Perm4 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 19 16)
 
 def _set_S2PIRType_Perm4 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm4 r v)
 
 def _get_S1PIRType_Perm5 (v : (BitVec 64)) : (BitVec 4) :=
@@ -1009,14 +1009,14 @@ def _update_S2PIRType_Perm5 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 23 20 x)
 
 def _set_S1PIRType_Perm5 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm5 r v)
 
 def _get_S2PIRType_Perm5 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 23 20)
 
 def _set_S2PIRType_Perm5 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm5 r v)
 
 def _get_S1PIRType_Perm6 (v : (BitVec 64)) : (BitVec 4) :=
@@ -1029,14 +1029,14 @@ def _update_S2PIRType_Perm6 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 27 24 x)
 
 def _set_S1PIRType_Perm6 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm6 r v)
 
 def _get_S2PIRType_Perm6 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 27 24)
 
 def _set_S2PIRType_Perm6 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm6 r v)
 
 def _get_S1PIRType_Perm7 (v : (BitVec 64)) : (BitVec 4) :=
@@ -1049,14 +1049,14 @@ def _update_S2PIRType_Perm7 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 31 28 x)
 
 def _set_S1PIRType_Perm7 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm7 r v)
 
 def _get_S2PIRType_Perm7 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 31 28)
 
 def _set_S2PIRType_Perm7 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm7 r v)
 
 def _get_S1PIRType_Perm8 (v : (BitVec 64)) : (BitVec 4) :=
@@ -1069,14 +1069,14 @@ def _update_S2PIRType_Perm8 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 35 32 x)
 
 def _set_S1PIRType_Perm8 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm8 r v)
 
 def _get_S2PIRType_Perm8 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 35 32)
 
 def _set_S2PIRType_Perm8 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm8 r v)
 
 def _get_S1PIRType_Perm9 (v : (BitVec 64)) : (BitVec 4) :=
@@ -1089,14 +1089,14 @@ def _update_S2PIRType_Perm9 (v : (BitVec 64)) (x : (BitVec 4)) : (BitVec 64) :=
   (Sail.BitVec.updateSubrange v 39 36 x)
 
 def _set_S1PIRType_Perm9 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S1PIRType_Perm9 r v)
 
 def _get_S2PIRType_Perm9 (v : (BitVec 64)) : (BitVec 4) :=
   (Sail.BitVec.extractLsb v 39 36)
 
 def _set_S2PIRType_Perm9 (r_ref : (RegisterRef (BitVec 64))) (v : (BitVec 4)) : SailM Unit := do
-  let r ← do (reg_deref r_ref)
+  let r ← (reg_deref r_ref)
   writeRegRef r_ref (_update_S2PIRType_Perm9 r v)
 
 def undefined_S2PIRType (_ : Unit) : SailM (BitVec 64) := do
@@ -1964,11 +1964,11 @@ def wMem_Addr (addr : (BitVec 64)) : Unit :=
   ∧ m ≤ 31 -/
 def execute_StoreRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := do
   writeReg _PC (BitVec.addInt (← readReg _PC) 4)
-  let base_addr ← do (rX n)
-  let offset ← do (rX m)
+  let base_addr ← (rX n)
+  let offset ← (rX m)
   let addr := (base_addr + offset)
   let _ : Unit := (wMem_Addr addr)
-  let data ← do (rX t)
+  let data ← (rX t)
   (wMem addr data)
 
 /-- Type quantifiers: k_n : Nat, k_vasize : Nat, k_pa : Type, k_translation_summary : Type, k_arch_ak
@@ -2009,17 +2009,17 @@ def rMem (addr : (BitVec 64)) : SailM (BitVec 64) := do
   ∧ m ≤ 31 -/
 def execute_LoadRegister (t : Nat) (n : Nat) (m : Nat) : SailM Unit := do
   writeReg _PC (BitVec.addInt (← readReg _PC) 4)
-  let base_addr ← do (rX n)
-  let offset ← do (rX m)
+  let base_addr ← (rX n)
+  let offset ← (rX m)
   let addr := (base_addr + offset)
-  let data ← do (rMem addr)
+  let data ← (rMem addr)
   (wX t data)
 
 /-- Type quantifiers: m : Nat, n : Nat, d : Nat, 0 ≤ d ∧ d ≤ 31, 0 ≤ n ∧ n ≤ 31, 0 ≤ m
   ∧ m ≤ 31 -/
 def execute_ExclusiveOr (d : Nat) (n : Nat) (m : Nat) : SailM Unit := do
-  let operand1 ← do (rX n)
-  let operand2 ← do (rX m)
+  let operand1 ← (rX n)
+  let operand2 ← (rX m)
   (wX d (operand1 ^^^ operand2))
 
 def dataMemoryBarrier (_ : Unit) : SailM Unit := do
@@ -2034,11 +2034,11 @@ def execute_DataMemoryBarrier (_ : Unit) : SailM Unit := do
 
 /-- Type quantifiers: t : Nat, 0 ≤ t ∧ t ≤ 31 -/
 def execute_CompareAndBranch (t : Nat) (offset : (BitVec 64)) : SailM Unit := do
-  let operand ← do (rX t)
+  let operand ← (rX t)
   if ((operand == 0x0000000000000000#64) : Bool)
   then
     (do
-      let base ← do (rPC ())
+      let base ← (rPC ())
       let addr := (base + offset)
       (wPC addr))
   else writeReg _PC (BitVec.addInt (← readReg _PC) 4)
@@ -2074,7 +2074,7 @@ def iFetch (addr : (BitVec 64)) : SailM (BitVec 32) := do
   | .Err _ => throw Error.Exit
 
 def fetch_and_execute (_ : Unit) : SailM Unit := do
-  let machineCode ← do (iFetch (← readReg _PC))
+  let machineCode ← (iFetch (← readReg _PC))
   let instr := (decode machineCode)
   match instr with
   | .some instr => (execute instr)

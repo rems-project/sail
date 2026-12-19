@@ -1126,8 +1126,10 @@ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
           let need_legacy_workaround = match lexp with E_aux ((E_if _ | E_match _), _) -> true | _ -> false in
           if is_unit (typ_of lexp) && is_anonymous_pat lpat && not need_legacy_workaround then doc_exp true ctx lexp
           else (
+            (* No nested [do] for applications, so a type depending on a lifted [(← ...)] can be inferred *)
+            let arrow = match lexp with E_aux (E_app _, _) when not has_loop -> leftarrow | _ -> leftarrowdo in
             match typ_ascription with
-            | None -> pp_let_line_f [separate space [string "let"; id_typ; leftarrowdo]; doc_exp true ctx lexp]
+            | None -> pp_let_line_f [separate space [string "let"; id_typ; arrow]; doc_exp true ctx lexp]
             | Some asc ->
                 pp_let_line_f
                   ([
