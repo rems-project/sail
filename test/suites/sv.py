@@ -37,6 +37,7 @@ skip_tests = {
     "register_tuples",
     "top_let_bind",
     "extend_sbits",  # unsupported builtins
+    "sbits_narrowed_len",  # unsupported builtins
     "truncate_small",  # wrong result for truncate to a run-time length above 32 bits
     "bits_int_add",  # bits plus integer is not truncated to a variable length
 }
