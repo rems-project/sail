@@ -937,6 +937,19 @@ static inline sbits sail_zero_extend_fbits_sbits(const fbits op, const mach_int 
   return rop;
 }
 
+/* Truncate a bitvector of at most 64 bits to len bits. */
+static inline sbits sail_truncate_fbits_sbits(const fbits op, const mach_int len)
+{
+  sbits rop = {(uint64_t)len, op & sail_mask64((uint64_t)len)};
+  return rop;
+}
+
+static inline sbits sail_truncate_sbits_sbits(const sbits op, const mach_int len)
+{
+  sbits rop = {(uint64_t)len, op.bits & sail_mask64((uint64_t)len)};
+  return rop;
+}
+
 static inline sbits sail_zero_extend_sbits_sbits(const sbits op, const mach_int len)
 {
   sbits rop = {(uint64_t)len, op.bits};
