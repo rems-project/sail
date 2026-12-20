@@ -355,6 +355,7 @@ class ExecRocqTests(SailTest):
                 "simple_while.sail": "Loop without termination measure",
                 "simple_while2.sail": "Loop without termination measure",
                 "simple_while3.sail": "Loop without termination measure",
+                "variant_register_field.sail": "Cannot infer the register type of a polymorphic register reference in a union",
                 "tuple_tuple_lexp.sail": "Nested tuple L-expressions",
                 "recursive_register.sail": "Test with non-trivial recursion",
                 "repeat_loop.sail": "Loop without termination measure",
