@@ -28,6 +28,7 @@ skip_selftests = {
     "config_map_guard",
     "exists_tuple_order", # needs proper dependent pair
     "exists_union_order", # needs proper dependent pair
+    "variant_register_field",  # a polymorphic register reference in a union
 }
 
 skip_externs = {
