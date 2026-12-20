@@ -27,6 +27,7 @@ skip_tests = {
     "simple_while",  # loops
     "simple_while2",  # loops
     "simple_while3",  # loops
+    "enum_specialize_loops",  # loops
     "repeat_loop",  # loops
     "concurrency_interface_v2",
     "concurrency_interface_v2_var",

@@ -10,6 +10,3 @@ level(B) = 10
 level(F) = 0
 e true
 level(e) = 1
-loops(A) = 1
-loops(B) = 6
-loops(C) = 0
