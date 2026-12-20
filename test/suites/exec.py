@@ -353,6 +353,7 @@ class ExecRocqTests(SailTest):
                 "simple_while.sail": "Loop without termination measure",
                 "simple_while2.sail": "Loop without termination measure",
                 "simple_while3.sail": "Loop without termination measure",
+                "enum_specialize_loops.sail": "Loop without termination measure",
                 "tuple_tuple_lexp.sail": "Nested tuple L-expressions",
                 "recursive_register.sail": "Test with non-trivial recursion",
                 "repeat_loop.sail": "Loop without termination measure",
