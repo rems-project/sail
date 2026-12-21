@@ -251,20 +251,25 @@ let type_parameters_to_print env defs : Util.IntSet.t Bindings.t =
     let is = List.fold_left (fun is typ -> check_typ is typ) type_params typs in
     Bindings.add id is type_size_map
   in
-  let check_def type_size_map (Def_aux (def, _)) =
-    match def with
-    | Def_type (TD_aux (TD_record (id, typq, fs), _)) ->
+  let check_type_def type_size_map (TD_aux (td, _)) =
+    match td with
+    | TD_record (id, typq, fs) ->
         let env = Env.add_typquant Unknown typq env in
         make_type_size_map env id typq (List.map (fun ((_, t), _) -> t) fs) type_size_map
-    | Def_type (TD_aux (TD_variant (id, typq, tus, _), _)) ->
+    | TD_variant (id, typq, tus, _) ->
         let env = Env.add_typquant Unknown typq env in
         make_type_size_map env id typq (List.map (fun (Tu_aux (Tu_ty_id (t, _), _)) -> t) tus) type_size_map
-    | Def_type (TD_aux (TD_abbrev (id, typq, typ_arg), _)) -> (
+    | TD_abbrev (id, typq, typ_arg) -> (
         let env = Env.add_typquant Unknown typq env in
         match typ_arg with
         | A_aux (A_typ typ, _) -> make_type_size_map env id typq [typ] type_size_map
         | _ -> type_size_map
       )
+    | _ -> type_size_map
+  in
+  let check_def type_size_map (Def_aux (def, _)) =
+    match def with
+    | Def_type tds -> List.fold_left check_type_def type_size_map (non_empty_to_list tds)
     | _ -> type_size_map
   in
 
@@ -1237,19 +1242,25 @@ let typq_to_print params_to_print id typq =
           |> fst |> List.rev
     )
 
-let doc_typdef_lem params_to_print env (TD_aux (td, (l, annot))) =
+(* Print a type definition. Returns a pair of the definition itself,
+   starting with [keyword] (which will be either "type" or "and" for
+   mutually recursive type definitions), and any auxiliary definitions
+   that must appear after the type definition (or group of mutually
+   recursive type definitions) has been completed. *)
+let doc_typdef_lem ?(keyword = "type") params_to_print env (TD_aux (td, (l, annot))) =
   match td with
   | TD_abbrev (id, typq, A_aux (A_typ typ, _)) ->
       let typq_to_print = typq_to_print params_to_print id typq in
       let typschm = TypSchm_aux (TypSchm_ts (typq, typ), l) in
       let sorts_pp = doc_typquant_sorts (doc_id_lem_type id) typq_to_print in
-      doc_op equals
-        (separate space
-           [string "type"; doc_id_lem_type id; doc_typquant_items_lem (kid_nexps_of_typquant typq_to_print)]
-        )
-        (doc_typschm_lem params_to_print env false typschm)
-      ^^ hardline ^^ sorts_pp
-  | TD_abbrev _ -> empty
+      ( doc_op equals
+          (separate space
+             [string keyword; doc_id_lem_type id; doc_typquant_items_lem (kid_nexps_of_typquant typq_to_print)]
+          )
+          (doc_typschm_lem params_to_print env false typschm),
+        sorts_pp
+      )
+  | TD_abbrev _ -> (empty, empty)
   | TD_record (id, typq, fs) ->
       let f_pp ((fid, typ), _) =
         let field_env = Env.add_typquant (id_loc id) typq env in
@@ -1258,17 +1269,18 @@ let doc_typdef_lem params_to_print env (TD_aux (td, (l, annot))) =
       let fs_doc = group (separate_map (break 1) f_pp fs) in
       let typq_to_print = typq_to_print params_to_print id typq in
       let sorts_pp = doc_typquant_sorts (doc_id_lem_type id) typq_to_print in
-      doc_op equals
-        (separate space
-           [string "type"; doc_id_lem_type id; doc_typquant_items_lem (kid_nexps_of_typquant typq_to_print)]
-        )
-        (anglebars (space ^^ align fs_doc ^^ space))
-      ^^ hardline ^^ sorts_pp
+      ( doc_op equals
+          (separate space
+             [string keyword; doc_id_lem_type id; doc_typquant_items_lem (kid_nexps_of_typquant typq_to_print)]
+          )
+          (anglebars (space ^^ align fs_doc ^^ space)),
+        sorts_pp
+      )
       (* if !opt_sequential && string_of_id id = "regstate" then empty
          else separate_map hardline doc_field fs *)
   | TD_variant (id, typq, ar, _) -> (
       match id with
-      | Id_aux (Id "option", _) -> empty
+      | Id_aux (Id "option", _) -> (empty, empty)
       | _ ->
           let env = Env.add_typquant l typq env in
           let ar_doc = group (separate_map (break 1) (doc_type_union_lem params_to_print env) ar) in
@@ -1277,7 +1289,7 @@ let doc_typdef_lem params_to_print env (TD_aux (td, (l, annot))) =
             (doc_op equals)
               (concat
                  [
-                   string "type";
+                   string keyword;
                    space;
                    doc_id_lem_type id;
                    space;
@@ -1363,24 +1375,26 @@ let doc_typdef_lem params_to_print env (TD_aux (td, (l, annot))) =
               )
             ^/^ string "end"
           in
-          typ_pp ^^ hardline ^^ hardline
-          ^^
-          if !print_to_from_interp_value then
-            toInterpValuePP ^^ hardline ^^ hardline ^^ fromInterpValuePP ^^ hardline ^^ hardline ^^ fromToInterpValuePP
-            ^^ hardline
-          else empty
+          ( typ_pp,
+            hardline
+            ^^
+            if !print_to_from_interp_value then
+              toInterpValuePP ^^ hardline ^^ hardline ^^ fromInterpValuePP ^^ hardline ^^ hardline
+              ^^ fromToInterpValuePP ^^ hardline
+            else empty
+          )
     )
   | TD_enum (id, members) -> (
       let enums = List.map fst members in
       match id with
-      | Id_aux (Id "regfp", _) -> empty
-      | Id_aux (Id "niafp", _) -> empty
-      | Id_aux (Id "diafp", _) -> empty
+      | Id_aux (Id "regfp", _) -> (empty, empty)
+      | Id_aux (Id "niafp", _) -> (empty, empty)
+      | Id_aux (Id "diafp", _) -> (empty, empty)
       | _ ->
           let rec range i j = if i > j then [] else i :: range (i + 1) j in
           let nats = range 0 in
           let enums_doc = group (pipe ^^ space ^^ separate_map (break 1 ^^ pipe ^^ space) doc_id_lem_ctor enums) in
-          let typ_pp = (doc_op equals) (concat [string "type"; space; doc_id_lem_type id]) enums_doc in
+          let typ_pp = (doc_op equals) (concat [string keyword; space; doc_id_lem_type id]) enums_doc in
           let fromInterpValueF = concat [doc_id_lem_type id; string "FromInterpValue"] in
           let toInterpValueF = concat [doc_id_lem_type id; string "ToInterpValue"] in
           let make_id pat id =
@@ -1468,12 +1482,14 @@ let doc_typdef_lem params_to_print env (TD_aux (td, (l, annot))) =
               )
             ^/^ string "end"
           in
-          typ_pp ^^ hardline ^^ hardline
-          ^^
-          if !print_to_from_interp_value then
-            toInterpValuePP ^^ hardline ^^ hardline ^^ fromInterpValuePP ^^ hardline ^^ hardline ^^ fromToInterpValuePP
-            ^^ hardline
-          else empty
+          ( typ_pp,
+            hardline
+            ^^
+            if !print_to_from_interp_value then
+              toInterpValuePP ^^ hardline ^^ hardline ^^ fromInterpValuePP ^^ hardline ^^ hardline
+              ^^ fromToInterpValuePP ^^ hardline
+            else empty
+          )
     )
   | _ -> raise (Reporting.err_unreachable l __POS__ "register with non-constant indices")
 
@@ -1687,6 +1703,18 @@ let doc_regtype_fields (tname, (n1, n2, fields)) =
   in
   separate_map hardline doc_field fields
 
+(* Some type definitions are not printed, either because they are
+   provided by the Lem library or are declared as extern. *)
+let typdef_is_printed_lem (TD_aux (td_aux, _) as td) =
+  (not (List.mem (string_of_id (id_of_type_def td)) !opt_extern_types))
+  &&
+  match td_aux with
+  | TD_abbrev (_, _, A_aux (A_typ _, _)) -> true
+  | TD_abbrev _ -> false
+  | TD_variant (Id_aux (Id "option", _), _, _, _) -> false
+  | TD_enum (Id_aux (Id ("regfp" | "niafp" | "diafp"), _), _) -> false
+  | _ -> true
+
 let doc_def_let ctxt pat exp =
   let pat_pp = doc_pat_lem ctxt true pat in
   let body_pp =
@@ -1701,9 +1729,17 @@ let doc_def_lem effect_info params_to_print type_env (Def_aux (aux, _) as def) =
   | Def_val v_spec -> doc_spec_lem effect_info params_to_print type_env v_spec
   | Def_fixity _ -> empty
   | Def_overload _ -> empty
-  | Def_type t_def ->
-      if List.mem (string_of_id (id_of_type_def t_def)) !opt_extern_types then empty
-      else group (doc_typdef_lem params_to_print type_env t_def) ^/^ hardline
+  | Def_type tds -> (
+      match List.filter typdef_is_printed_lem (non_empty_to_list tds) with
+      | [] -> empty
+      | tds ->
+          let docs =
+            List.mapi
+              (fun i td -> doc_typdef_lem ~keyword:(if i = 0 then "type" else "and") params_to_print type_env td)
+              tds
+          in
+          group (separate_map hardline fst docs ^^ hardline ^^ concat (List.map snd docs)) ^/^ hardline
+    )
   | Def_constraint _ -> empty
   | Def_register dec -> group (doc_dec_lem dec)
   | Def_default df -> empty
@@ -1732,7 +1768,8 @@ let doc_header_lem top_line imports =
 
 let find_exc_typ defs =
   let is_exc_typ_def = function
-    | Def_aux (Def_type td, _) -> string_of_id (id_of_type_def td) = "exception"
+    | Def_aux (Def_type tds, _) ->
+        List.exists (fun td -> string_of_id (id_of_type_def td) = "exception") (non_empty_to_list tds)
     | _ -> false
   in
   if List.exists is_exc_typ_def defs then "exception" else "unit"
