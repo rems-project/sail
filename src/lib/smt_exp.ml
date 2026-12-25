@@ -301,7 +301,7 @@ module SimpSet = struct
   let add_var_is_ctor v ctor simpset = { simpset with is_ctor = NameMap.add v ctor simpset.is_ctor }
 
   let is_ctor v ctor simpset =
-    match NameMap.find_opt v simpset.is_ctor with Some ctor' -> Some (ctor = ctor') | None -> None
+    match NameMap.find_opt v simpset.is_ctor with Some ctor' -> Some (Id.compare ctor ctor' = 0) | None -> None
 
   let find_opt v simpset =
     match to_simp_var v with
