@@ -8,12 +8,14 @@ open Numbers
 (** val bv_modulus : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_modulus n =
-  Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) (Z.of_N n)
+  Z.pow ((fun p -> Big_int_Z.shift_left_big_int p 1) Big_int_Z.unit_big_int)
+    (Z.of_N n)
 
 (** val bv_half_modulus : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let bv_half_modulus n =
-  Z.div (bv_modulus n) (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
+  Z.div (bv_modulus n) ((fun p -> Big_int_Z.shift_left_big_int p 1)
+    Big_int_Z.unit_big_int)
 
 (** val bv_wrap :
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)

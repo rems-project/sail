@@ -967,17 +967,17 @@ module Make =
       (((Tannot.t pat * Tannot.t exp option) * Tannot.t exp) list -> 'a1) ->
       (R.value -> 'a1) -> function_return -> 'a1 **)
 
-  let function_return_rect f f0 = function
-  | Return_inlined l0 -> f l0
-  | Return_value v -> f0 v
+  let function_return_rect return_inlined return_value = function
+  | Return_inlined l0 -> return_inlined l0
+  | Return_value v -> return_value v
 
   (** val function_return_rec :
       (((Tannot.t pat * Tannot.t exp option) * Tannot.t exp) list -> 'a1) ->
       (R.value -> 'a1) -> function_return -> 'a1 **)
 
-  let function_return_rec f f0 = function
-  | Return_inlined l0 -> f l0
-  | Return_value v -> f0 v
+  let function_return_rec return_inlined return_value = function
+  | Return_inlined l0 -> return_inlined l0
+  | Return_value v -> return_value v
 
   type 'a coq_M = (R.value, function_return, coq_Empty_set, 'a) t
 

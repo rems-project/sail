@@ -136,7 +136,7 @@ Ltac2 rec destruct_match_goal () :=
 
 Ltac destruct_match_goal := ltac2:(destruct_match_goal ()).
 
-Create HintDb length_db.
+Create Rewrite HintDb length_db.
 
 Hint Rewrite length_map : length_db.
 Hint Rewrite length_rev : length_db.

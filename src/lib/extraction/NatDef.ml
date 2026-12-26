@@ -10,7 +10,8 @@ module N =
     (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
       (fun _ -> Big_int_Z.unit_big_int)
       (fun p ->
-      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x)) p))
+      ((fun p -> Big_int_Z.succ_big_int (Big_int_Z.shift_left_big_int p 1))
+      p))
       x
 
   (** val double : Big_int_Z.big_int -> Big_int_Z.big_int **)
@@ -18,7 +19,7 @@ module N =
   let double n =
     (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
       (fun _ -> Big_int_Z.zero_big_int)
-      (fun p -> (Big_int_Z.mult_int_big_int 2 p))
+      (fun p -> ((fun p -> Big_int_Z.shift_left_big_int p 1) p))
       n
 
   (** val succ_pos : Big_int_Z.big_int -> Big_int_Z.big_int **)
@@ -75,8 +76,10 @@ module N =
   let rec pos_div_eucl a b =
     (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
       (fun a' ->
       let (q, r) = pos_div_eucl a' b in
       let r' = succ_double r in
@@ -91,8 +94,10 @@ module N =
         (fun p ->
         (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
           (fun _ -> (Big_int_Z.zero_big_int,
           Big_int_Z.unit_big_int))
           (fun _ -> (Big_int_Z.zero_big_int,

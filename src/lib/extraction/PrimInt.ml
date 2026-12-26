@@ -104,7 +104,7 @@ let int_power =
 (** val pow2 : Big_int_Z.big_int -> Big_int_Z.big_int **)
 
 let pow2 x =
-  Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) x
+  Z.pow ((fun p -> Big_int_Z.shift_left_big_int p 1) Big_int_Z.unit_big_int) x
 
 (** val shl_int :
     Big_int_Z.big_int -> Big_int_Z.big_int -> Big_int_Z.big_int **)

@@ -18,15 +18,15 @@ module Dom =
 
   (** val interval_rect : 'a1 -> (endpoints -> 'a1) -> interval -> 'a1 **)
 
-  let interval_rect f f0 = function
-  | Empty -> f
-  | Ends e -> f0 e
+  let interval_rect empty ends = function
+  | Empty -> empty
+  | Ends e -> ends e
 
   (** val interval_rec : 'a1 -> (endpoints -> 'a1) -> interval -> 'a1 **)
 
-  let interval_rec f f0 = function
-  | Empty -> f
-  | Ends e -> f0 e
+  let interval_rec empty ends = function
+  | Empty -> empty
+  | Ends e -> ends e
 
   type t = interval
 

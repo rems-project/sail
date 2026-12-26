@@ -336,14 +336,16 @@ let eq_bits x y =
 
 let mult_vec x y =
   to_bits
-    (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) (width x))
+    (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+      Big_int_Z.unit_big_int) (width x))
     (Z.mul (uint x) (uint y))
 
 (** val mults_vec : bvn -> bvn -> bvn **)
 
 let mults_vec x y =
   to_bits
-    (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) (width x))
+    (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+      Big_int_Z.unit_big_int) (width x))
     (Z.mul (sint x) (sint y))
 
 (** val subrange : bvn -> Big_int_Z.big_int -> Big_int_Z.big_int -> bvn **)
@@ -441,8 +443,8 @@ let add_bits_carry x y =
   | Some sum ->
     let carry =
       Z.leb
-        (Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-          (width x))
+        (Z.pow ((fun p -> Big_int_Z.shift_left_big_int p 1)
+          Big_int_Z.unit_big_int) (width x))
         (Z.add (uint x) (uint y))
     in
     Some ((bool_to_bit carry), sum)
@@ -480,21 +482,24 @@ let rec reverse_endianness_fuel fuel x =
   else fS (Big_int_Z.pred_big_int n))
     (fun _ -> x)
     (fun fuel0 ->
-    if Z.leb (width x) (Big_int_Z.mult_int_big_int 2
-         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    if Z.leb (width x) ((fun p -> Big_int_Z.shift_left_big_int p 1)
+         ((fun p -> Big_int_Z.shift_left_big_int p 1)
+         ((fun p -> Big_int_Z.shift_left_big_int p 1)
          Big_int_Z.unit_big_int)))
     then x
     else append
            (reverse_endianness_fuel fuel0
              (subrange x
                (Z.sub (width x)
-                 ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
-                 (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+                 ((fun p -> Big_int_Z.succ_big_int (Big_int_Z.shift_left_big_int p 1))
+                 ((fun p -> Big_int_Z.shift_left_big_int p 1)
+                 ((fun p -> Big_int_Z.shift_left_big_int p 1)
                  Big_int_Z.unit_big_int))))
                Big_int_Z.zero_big_int))
            (subrange x (Z.sub (width x) Big_int_Z.unit_big_int)
-             (Z.sub (width x) (Big_int_Z.mult_int_big_int 2
-               (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             (Z.sub (width x) ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               ((fun p -> Big_int_Z.shift_left_big_int p 1)
                Big_int_Z.unit_big_int))))))
     fuel
 

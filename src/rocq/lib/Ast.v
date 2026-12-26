@@ -205,6 +205,7 @@ Inductive id_aux : Set :=
 Inductive id : Set :=
 | Id_aux : id_aux → loc → id.
 
+Unset Elimination Schemes.
 Inductive value : Set :=
 | V_bitvector : bvn → value
 | V_vector : list value → value
@@ -219,6 +220,7 @@ Inductive value : Set :=
 | V_member : id → value
 | V_ctor : id → list value → value
 | V_record : list (id * value) → value.
+Set Elimination Schemes.
 
 (** * Literals
 

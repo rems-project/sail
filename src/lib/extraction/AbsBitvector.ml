@@ -26,17 +26,17 @@ module Dom =
       'a1 -> ((Big_int_Z.big_int, Three.ubit list) gmap coq_sig -> 'a1) ->
       bvset -> 'a1 **)
 
-  let bvset_rect f f0 = function
-  | Top -> f
-  | Bvs s -> f0 s
+  let bvset_rect top0 bvs = function
+  | Top -> top0
+  | Bvs s -> bvs s
 
   (** val bvset_rec :
       'a1 -> ((Big_int_Z.big_int, Three.ubit list) gmap coq_sig -> 'a1) ->
       bvset -> 'a1 **)
 
-  let bvset_rec f f0 = function
-  | Top -> f
-  | Bvs s -> f0 s
+  let bvset_rec top0 bvs = function
+  | Top -> top0
+  | Bvs s -> bvs s
 
   (** val to_bv_list : bvset -> Three.ubit list list option **)
 

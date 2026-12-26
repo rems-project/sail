@@ -98,7 +98,7 @@ Arguments Get_undefined {_ _ _ _}.
 Section Monad.
   Context {V C P : Type}.
 
-  Local Notation M := (t V C P).
+  Local Abbreviation M := (t V C P).
 
   Fixpoint bind {A B : Type} (m : M A) (f : A → M B) : M B :=
     match m with

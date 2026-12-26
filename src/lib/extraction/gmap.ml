@@ -145,8 +145,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode001 r ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 -> gmap_dep_ne_lookup i0 r)
      (fun _ -> None)
      (fun _ -> None)
@@ -154,8 +156,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode010 x ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun _ -> None)
      (fun _ -> None)
      (fun _ -> Some x)
@@ -163,8 +167,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode011 (x, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 -> gmap_dep_ne_lookup i0 r)
      (fun _ -> None)
      (fun _ -> Some x)
@@ -172,8 +178,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode100 l ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun _ -> None)
      (fun i0 -> gmap_dep_ne_lookup i0 l)
      (fun _ -> None)
@@ -181,8 +189,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode101 (l, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 -> gmap_dep_ne_lookup i0 r)
      (fun i0 -> gmap_dep_ne_lookup i0 l)
      (fun _ -> None)
@@ -190,8 +200,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode110 (l, x) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun _ -> None)
      (fun i0 -> gmap_dep_ne_lookup i0 l)
      (fun _ -> Some x)
@@ -199,8 +211,10 @@ let rec gmap_dep_ne_lookup i = function
 | GNode111 (l, x, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 -> gmap_dep_ne_lookup i0 r)
      (fun i0 -> gmap_dep_ne_lookup i0 l)
      (fun _ -> Some x)
@@ -232,8 +246,10 @@ let gmap_empty _ _ =
 let rec gmap_dep_ne_singleton i x =
   (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
     (fun i0 -> GNode001 (gmap_dep_ne_singleton i0 x))
     (fun i0 -> GNode100 (gmap_dep_ne_singleton i0 x))
     (fun _ -> GNode010 x)
@@ -258,8 +274,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode001 r ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match gmap_dep_ne_partial_alter f i0 r with
      | GEmpty -> GEmpty
@@ -278,8 +296,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode010 x0 ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match f None with
      | Some x1 ->
@@ -298,8 +318,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode011 (x0, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match gmap_dep_ne_partial_alter f i0 r with
      | GEmpty -> GNodes (GNode010 x0)
@@ -318,8 +340,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode100 l ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match f None with
      | Some x0 ->
@@ -338,8 +362,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode101 (l, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match gmap_dep_ne_partial_alter f i0 r with
      | GEmpty -> GNodes (GNode100 l)
@@ -357,8 +383,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode110 (l, x0) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match f None with
      | Some x1 ->
@@ -377,8 +405,10 @@ let rec gmap_dep_ne_partial_alter f i = function
 | GNode111 (l, x0, r) ->
   ((fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
      (fun i0 ->
      match gmap_dep_ne_partial_alter f i0 r with
      | GEmpty -> GNodes (GNode110 (l, x0))
@@ -549,9 +579,10 @@ let gmap_fold_aux go i y = function
 let rec gmap_dep_ne_fold f x x0 x1 =
   gmap_dep_ne_case x1 (fun ml mx mr ->
     gmap_fold_aux (fun x2 x3 x4 -> gmap_dep_ne_fold f x2 x3 x4)
-      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x)) x)
+      ((fun p -> Big_int_Z.succ_big_int (Big_int_Z.shift_left_big_int p 1))
+      x)
       (gmap_fold_aux (fun x2 x3 x4 -> gmap_dep_ne_fold f x2 x3 x4)
-        (Big_int_Z.mult_int_big_int 2 x)
+        ((fun p -> Big_int_Z.shift_left_big_int p 1) x)
         (match mx with
          | Some p0 -> let (_, x2) = p0 in f (Pos.reverse x) x2 x0
          | None -> x0)

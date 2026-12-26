@@ -40,11 +40,12 @@ module Ops =
        | Three.B1 ->
          Z.add pow0
            (unsigned_lo rest
-             (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-               pow0))
+             (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               Big_int_Z.unit_big_int) pow0))
        | _ ->
          unsigned_lo rest
-           (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) pow0))
+           (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+             Big_int_Z.unit_big_int) pow0))
 
   (** val unsigned_hi :
       Three.ubit list -> Big_int_Z.big_int -> Big_int_Z.big_int **)
@@ -56,12 +57,13 @@ module Ops =
       (match u with
        | Three.B0 ->
          unsigned_hi rest
-           (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int) pow0)
+           (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+             Big_int_Z.unit_big_int) pow0)
        | _ ->
          Z.add pow0
            (unsigned_hi rest
-             (Z.mul (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-               pow0)))
+             (Z.mul ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               Big_int_Z.unit_big_int) pow0)))
 
   (** val bits_unsigned_interval : Three.ubit list -> I.t **)
 
@@ -88,8 +90,8 @@ module Ops =
       let lo = unsigned_lo lower Big_int_Z.unit_big_int in
       let hi = unsigned_hi lower Big_int_Z.unit_big_int in
       let half =
-        Z.pow (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int)
-          (Z.of_nat (length lower))
+        Z.pow ((fun p -> Big_int_Z.shift_left_big_int p 1)
+          Big_int_Z.unit_big_int) (Z.of_nat (length lower))
       in
       (match sign with
        | Three.B0 -> I.join (I.abst lo) (I.abst hi)

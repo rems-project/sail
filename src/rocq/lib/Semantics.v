@@ -91,10 +91,12 @@ Inductive place : Set :=
 | PL_vector_range : place → Z → Z → place
 | PL_field : place → id → place.
 
+Unset Elimination Schemes.
 Inductive destructure : Set :=
 | DL_tuple : list destructure → destructure
 | DL_vector_concat : list (vector_concat_split * destructure) → destructure
 | DL_place : place → destructure.
+Set Elimination Schemes.
 
 (** The interpreter monad, specialised to concrete values. *)
 Definition t (A : Type) : Type := Monad.t value return_value place A.

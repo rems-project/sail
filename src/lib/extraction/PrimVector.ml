@@ -124,17 +124,21 @@ let rec reverse_endianness_fuel fuel xs =
   else fS (Big_int_Z.pred_big_int n))
     (fun _ -> xs)
     (fun fuel0 ->
-    if Z.leb (length xs) (Big_int_Z.mult_int_big_int 2
-         (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+    if Z.leb (length xs) ((fun p -> Big_int_Z.shift_left_big_int p 1)
+         ((fun p -> Big_int_Z.shift_left_big_int p 1)
+         ((fun p -> Big_int_Z.shift_left_big_int p 1)
          Big_int_Z.unit_big_int)))
     then xs
     else app
            (reverse_endianness_fuel fuel0
-             (drop (Big_int_Z.mult_int_big_int 2
-               (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
+             (drop ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               ((fun p -> Big_int_Z.shift_left_big_int p 1)
+               ((fun p -> Big_int_Z.shift_left_big_int p 1)
                Big_int_Z.unit_big_int))) xs))
-           (take (Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-             (Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int))) xs))
+           (take ((fun p -> Big_int_Z.shift_left_big_int p 1)
+             ((fun p -> Big_int_Z.shift_left_big_int p 1)
+             ((fun p -> Big_int_Z.shift_left_big_int p 1)
+             Big_int_Z.unit_big_int))) xs))
     fuel
 
 (** val reverse_endianness : 'a1 list -> 'a1 list **)
