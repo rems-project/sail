@@ -72,54 +72,6 @@ module Dom =
   | V_top
   | V_bot
 
-  (** val value_rect :
-      (Dbv.t -> 'a1) -> (value list -> 'a1) -> (value list -> 'a1) -> (DZ.t
-      -> 'a1) -> (coq_Qc -> 'a1) -> (bool -> 'a1) -> (value list -> 'a1) ->
-      'a1 -> (string -> 'a1) -> (id_aux -> 'a1) -> (id_aux gset -> 'a1) ->
-      ((id_aux, value list) gmap -> 'a1) -> ((id_aux, value) gmap -> 'a1) ->
-      'a1 -> 'a1 -> value -> 'a1 **)
-
-  let value_rect f f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 = function
-  | V_bitvector t0 -> f t0
-  | V_vector l -> f0 l
-  | V_list l -> f1 l
-  | V_int t0 -> f2 t0
-  | V_real q -> f3 q
-  | V_bool b -> f4 b
-  | V_tuple l -> f5 l
-  | V_unit -> f6
-  | V_string s -> f7 s
-  | V_ref i -> f8 i
-  | V_member g -> f9 g
-  | V_ctor g -> f10 g
-  | V_record g -> f11 g
-  | V_top -> f12
-  | V_bot -> f13
-
-  (** val value_rec :
-      (Dbv.t -> 'a1) -> (value list -> 'a1) -> (value list -> 'a1) -> (DZ.t
-      -> 'a1) -> (coq_Qc -> 'a1) -> (bool -> 'a1) -> (value list -> 'a1) ->
-      'a1 -> (string -> 'a1) -> (id_aux -> 'a1) -> (id_aux gset -> 'a1) ->
-      ((id_aux, value list) gmap -> 'a1) -> ((id_aux, value) gmap -> 'a1) ->
-      'a1 -> 'a1 -> value -> 'a1 **)
-
-  let value_rec f f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 = function
-  | V_bitvector t0 -> f t0
-  | V_vector l -> f0 l
-  | V_list l -> f1 l
-  | V_int t0 -> f2 t0
-  | V_real q -> f3 q
-  | V_bool b -> f4 b
-  | V_tuple l -> f5 l
-  | V_unit -> f6
-  | V_string s -> f7 s
-  | V_ref i -> f8 i
-  | V_member g -> f9 g
-  | V_ctor g -> f10 g
-  | V_record g -> f11 g
-  | V_top -> f12
-  | V_bot -> f13
-
   (** val mk_ctor : id_aux -> value list -> value **)
 
   let mk_ctor s args =

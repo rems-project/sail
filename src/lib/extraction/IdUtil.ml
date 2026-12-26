@@ -43,13 +43,14 @@ module Aux =
 
   let encode_id_aux = function
   | And_bool -> Big_int_Z.unit_big_int
-  | Or_bool -> Big_int_Z.mult_int_big_int 2 Big_int_Z.unit_big_int
+  | Or_bool ->
+    (fun p -> Big_int_Z.shift_left_big_int p 1) Big_int_Z.unit_big_int
   | Id s ->
-    Big_int_Z.mult_int_big_int 2 (Big_int_Z.mult_int_big_int 2
-      (extstring_encode s))
+    (fun p -> Big_int_Z.shift_left_big_int p 1)
+      ((fun p -> Big_int_Z.shift_left_big_int p 1) (extstring_encode s))
   | Operator s ->
-    Big_int_Z.mult_int_big_int 2
-      ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+    (fun p -> Big_int_Z.shift_left_big_int p 1)
+      ((fun p -> Big_int_Z.succ_big_int (Big_int_Z.shift_left_big_int p 1))
       (extstring_encode s))
 
   (** val decode_id_aux : Big_int_Z.big_int -> t option **)
@@ -57,14 +58,18 @@ module Aux =
   let decode_id_aux p =
     (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
       (fun _ -> None)
       (fun p0 ->
       (fun f2p1 f2p f1 p ->
   if Big_int_Z.le_big_int p Big_int_Z.unit_big_int then f1 () else
-  let (q,r) = Big_int_Z.quomod_big_int p (Big_int_Z.big_int_of_int 2) in
-  if Big_int_Z.eq_big_int r Big_int_Z.zero_big_int then f2p q else f2p1 q)
+  let q = Big_int_Z.shift_right_big_int p 1 in
+  if Big_int_Z.eq_big_int (Big_int_Z.and_big_int p Big_int_Z.unit_big_int)
+       Big_int_Z.unit_big_int
+  then f2p1 q else f2p q)
         (fun p1 ->
         match extstring_decode p1 with
         | Some e -> let str = e in Some (Operator str)

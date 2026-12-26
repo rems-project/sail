@@ -69,10 +69,14 @@ From Sail Require ValueType.
 
 Import Ltac2.Std.
 
+(* Triggered inside std++'s [set_solver], not by our own proof scripts. *)
+Set Warnings "-clear-no-such-hyp".
+
 Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_VALUE.
   Module DZP := DomainProperties BinInt.Z DZ.
   Module DbvP := DomainProperties Lattice.Bits Dbv.
 
+  Unset Elimination Schemes.
   Inductive value : Type :=
     | V_bitvector : Dbv.t → value
     | V_vector : list value → value
@@ -89,6 +93,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     | V_record : gmap Ast.id_aux value → value
     | V_top : value
     | V_bot : value.
+  Set Elimination Schemes.
 
   Definition mk_ctor (s : Ast.id_aux) (args : list value) : value :=
     V_ctor {[ s := args ]}.
@@ -1733,7 +1738,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     | Ast.V_record fields => V_record (foldl (λ m '(k, v), <[Aux.unwrap k := abst v]> m) ∅ fields)
     end.
 
-  Notation α := abst.
+  Abbreviation α := abst.
 
   Definition of_lit (l : Ast.lit) : value := α (ValueType.value_of_lit l).
 

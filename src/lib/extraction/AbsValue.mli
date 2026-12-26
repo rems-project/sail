@@ -76,20 +76,6 @@ module Dom :
   | V_top
   | V_bot
 
-  val value_rect :
-    (Dbv.t -> 'a1) -> (value list -> 'a1) -> (value list -> 'a1) -> (DZ.t ->
-    'a1) -> (coq_Qc -> 'a1) -> (bool -> 'a1) -> (value list -> 'a1) -> 'a1 ->
-    (string -> 'a1) -> (id_aux -> 'a1) -> (id_aux gset -> 'a1) -> ((id_aux,
-    value list) gmap -> 'a1) -> ((id_aux, value) gmap -> 'a1) -> 'a1 -> 'a1
-    -> value -> 'a1
-
-  val value_rec :
-    (Dbv.t -> 'a1) -> (value list -> 'a1) -> (value list -> 'a1) -> (DZ.t ->
-    'a1) -> (coq_Qc -> 'a1) -> (bool -> 'a1) -> (value list -> 'a1) -> 'a1 ->
-    (string -> 'a1) -> (id_aux -> 'a1) -> (id_aux gset -> 'a1) -> ((id_aux,
-    value list) gmap -> 'a1) -> ((id_aux, value) gmap -> 'a1) -> 'a1 -> 'a1
-    -> value -> 'a1
-
   val mk_ctor : id_aux -> value list -> value
 
   val mk_member : id_aux -> value

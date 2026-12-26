@@ -388,7 +388,7 @@ Module Dom <: SAIL_INT.
 
   Definition abst (n : Z) : interval := Ends (exist _ (Some n, Some n) (low_high_refl n)).
 
-  Notation α := abst.
+  Abbreviation α := abst.
 
   (** Recover a concrete integer from an interval whose endpoints coincide.
       Anything else (open ends, [Empty], or [lo < hi]) returns [None]. *)

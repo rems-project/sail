@@ -15,11 +15,11 @@ module BoolList =
     then (match prefix with
           | Some n ->
             Some
-              ((fun x -> Big_int_Z.succ_big_int (Big_int_Z.mult_int_big_int 2 x))
+              ((fun p -> Big_int_Z.succ_big_int (Big_int_Z.shift_left_big_int p 1))
               n)
           | None -> Some Big_int_Z.unit_big_int)
     else (match prefix with
-          | Some n -> Some (Big_int_Z.mult_int_big_int 2 n)
+          | Some n -> Some ((fun p -> Big_int_Z.shift_left_big_int p 1) n)
           | None -> None)
 
   (** val bits_to_N :

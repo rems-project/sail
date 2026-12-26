@@ -89,7 +89,7 @@ Module Type DOMAIN (C : CONCRETE).
   Parameter le_join_def : ∀ x y, x ⊑ y ↔ y = x ⊔ y.
 
   Parameter abst : C.t → t.
-  Notation α := abst.
+  Abbreviation α := abst.
 End DOMAIN.
 
 Module DomainProperties (C : CONCRETE) (D : DOMAIN C).

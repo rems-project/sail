@@ -414,10 +414,12 @@ Inductive place {V : Set} : Set :=
 
 Arguments place V : clear implicits.
 
+Unset Elimination Schemes.
 Inductive destructure {V : Set} : Set :=
 | DL_tuple : list destructure → destructure
 | DL_vector_concat : list (vector_concat_split * destructure) → destructure
 | DL_place : place V → destructure.
+Set Elimination Schemes.
 
 Arguments destructure V : clear implicits.
 

@@ -642,7 +642,7 @@ Module Dom <: SAIL_BITS.
     | None => ⊥
     end.
 
-  Notation α := abst.
+  Abbreviation α := abst.
 
   Lemma abstract_bvs : ∀ {n} (x : bv n),
      α x = Bvs ({[N.to_nat n := List.map from_bool (bv_to_bits x)]} ↾ abs_valid x).
