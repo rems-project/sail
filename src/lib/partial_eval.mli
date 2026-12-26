@@ -72,7 +72,7 @@ module Make (L : SAIL_VALUE) : sig
     type t
 
     module R : sig
-      type value = { this : L.t option; exn : L.t option; eff : bool }
+      type value = { this : L.t option; eff : bool }
     end
   end
 

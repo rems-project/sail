@@ -29,5 +29,7 @@ module N :
 
   val of_nat : Big_int_Z.big_int -> Big_int_Z.big_int
 
+  val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1
+
   val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool
  end

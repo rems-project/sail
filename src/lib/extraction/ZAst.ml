@@ -7,6 +7,7 @@ open Lattice
 open List0
 open ListDef
 open Monad
+open Nat0
 open OptionUtil
 open PatternMatch
 open TypeAnnot
@@ -39,7 +40,9 @@ type match_case =
 type ('v, 'r, 's, 'a) zexp_aux =
 | Z_single of ('v, 'r, 's, 'a) zexp * single_case
 | Z_return of ('v, 'r, 's, 'a) zexp
-| Z_inline of ('v, 'r, 's, 'a) zexp * 'r option
+| Z_inline of ('v, 'r, 's, 'a) zexp
+| Z_try of ('v, 'r, 's, 'a) zexp * (('a pat * 'a exp option) * 'a exp) list
+| Z_try_handlers of ('v, 'r, 's, 'a) zexp * ('s * 'r)
 | Z_exit of ('v, 'r, 's, 'a) zexp
 | Z_pair_1 of ('v, 'r, 's, 'a) zexp * pair_case * 'a exp
 | Z_pair_2 of ('v, 'r, 's, 'a) zexp * pair_case * 'r
@@ -302,26 +305,52 @@ module Residual =
 
   module Destructure = Assignment.Typed(Tannot)
 
-  type value = { this : L.t option; exn : L.t option; eff : bool }
+  type value = { this : L.t option; eff : bool }
 
   (** val this : value -> L.t option **)
 
   let this v =
     v.this
 
-  (** val exn : value -> L.t option **)
-
-  let exn v =
-    v.exn
-
   (** val eff : value -> bool **)
 
   let eff v =
     v.eff
 
+  type escape = { esc_value : L.t; esc_vars : L.t IdMap.t list;
+                  esc_registers : L.t IdMap.t }
+
+  (** val esc_value : escape -> L.t **)
+
+  let esc_value e =
+    e.esc_value
+
+  (** val esc_vars : escape -> L.t IdMap.t list **)
+
+  let esc_vars e =
+    e.esc_vars
+
+  (** val esc_registers : escape -> L.t IdMap.t **)
+
+  let esc_registers e =
+    e.esc_registers
+
+  type handler = { hd_lets : L.t IdMap.t list; hd_thrown : escape option }
+
+  (** val hd_lets : handler -> L.t IdMap.t list **)
+
+  let hd_lets h =
+    h.hd_lets
+
+  (** val hd_thrown : handler -> escape option **)
+
+  let hd_thrown h =
+    h.hd_thrown
+
   type state = { local_lets : L.t IdMap.t list;
                  local_vars : L.t IdMap.t list; toplevel_lets : L.t IdMap.t;
-                 registers : L.t IdMap.t }
+                 registers : L.t IdMap.t; returns : escape option list;
+                 handlers : handler list }
 
   (** val local_lets : state -> L.t IdMap.t list **)
 
@@ -343,22 +372,37 @@ module Residual =
   let registers s =
     s.registers
 
+  (** val returns : state -> escape option list **)
+
+  let returns s =
+    s.returns
+
+  (** val handlers : state -> handler list **)
+
+  let handlers s =
+    s.handlers
+
   type t = value * B.t
 
   (** val is_unit : value -> bool **)
 
   let is_unit v =
-    (&&) ((&&) (option_is L.is_unit v.this) (is_none v.exn)) (negb v.eff)
+    (&&) (option_is L.is_unit v.this) (negb v.eff)
 
   (** val is_true : value -> bool **)
 
   let is_true v =
-    (&&) (option_is L.is_true v.this) (is_none v.exn)
+    option_is L.is_true v.this
 
   (** val is_false : value -> bool **)
 
   let is_false v =
-    (&&) (option_is L.is_false v.this) (is_none v.exn)
+    option_is L.is_false v.this
+
+  (** val diverged : value -> bool **)
+
+  let diverged v =
+    is_none v.this
 
   (** val bounded_join : L.t option -> L.t option -> L.t option **)
 
@@ -368,31 +412,30 @@ module Residual =
   (** val mk_block : Tannot.t annot -> t list -> value * B.t **)
 
   let mk_block ann rs = match rs with
-  | [] ->
-    ({ this = (Some (L.mk_unit ())); exn = None; eff = false },
-      (B.mk_block ann []))
+  | [] -> ({ this = (Some (L.mk_unit ())); eff = false }, (B.mk_block ann []))
   | r :: _ ->
-    ({ this = (fst r).this; exn =
-      (fold_left bounded_join (map (fun r0 -> (fst r0).exn) rs) None); eff =
+    ({ this = (fst r).this; eff =
       (fold_left (||) (map (fun r0 -> (fst r0).eff) rs) false) },
       (B.mk_block ann (map snd rs)))
+
+  (** val mk_diverged : Tannot.t annot -> t list -> t -> t **)
+
+  let mk_diverged ann rs r =
+    match rs with
+    | [] -> r
+    | _ :: _ -> mk_block ann (r :: rs)
 
   (** val mk_exit : Tannot.t annot -> t -> value * B.t **)
 
   let mk_exit ann r =
-    ({ this = None; exn = (fst r).exn; eff = true }, (B.mk_exit ann (snd r)))
+    ({ this = None; eff = true }, (B.mk_exit ann (snd r)))
 
   (** val mk_ite : Tannot.t annot -> t -> t -> t -> value * B.t **)
 
   let mk_ite ann ir tr er =
-    match (fst ir).this with
-    | Some _ ->
-      ({ this = (bounded_join (fst tr).this (fst er).this); exn =
-        (bounded_join (bounded_join (fst ir).exn (fst tr).exn) (fst er).exn);
-        eff = ((||) ((||) (fst ir).eff (fst tr).eff) (fst er).eff) },
-        (B.mk_ite ann (snd ir) (snd tr) (snd er)))
-    | None ->
-      ({ this = None; exn = (fst ir).exn; eff = (fst ir).eff }, (snd ir))
+    ({ this = (bounded_join (fst tr).this (fst er).this); eff =
+      ((||) ((||) (fst ir).eff (fst tr).eff) (fst er).eff) },
+      (B.mk_ite ann (snd ir) (snd tr) (snd er)))
 
   (** val mk_list : Tannot.t annot -> list_case -> t list -> value * B.t **)
 
@@ -406,15 +449,13 @@ module Residual =
     in
     ({ this =
     (option_map ctor (option_all (rev (map (fun r -> (fst r).this) rs))));
-    exn = (fold_left bounded_join (map (fun r -> (fst r).exn) rs) None);
     eff = (fold_left (||) (map (fun r -> (fst r).eff) rs) false) },
     (B.mk_list ann c (map snd rs)))
 
   (** val mk_literal : Tannot.t annot -> lit -> value * B.t **)
 
   let mk_literal ann l0 =
-    ({ this = (Some (L.of_lit l0)); exn = None; eff = false },
-      (B.mk_literal ann l0))
+    ({ this = (Some (L.of_lit l0)); eff = false }, (B.mk_literal ann l0))
 
   (** val build_arm :
       (((state * Tannot.t pat) * t option) * t) -> (Tannot.t pat * B.t
@@ -424,14 +465,6 @@ module Residual =
   | (p, body) ->
     let (p0, guard_opt) = p in
     let (_, pat0) = p0 in ((pat0, (option_map snd guard_opt)), (snd body))
-
-  (** val exn_arm :
-      (((state * Tannot.t pat) * t option) * t) -> L.t option **)
-
-  let exn_arm = function
-  | (p, body) ->
-    let (_, guard_opt) = p in
-    bounded_join (option_bind guard_opt (fun r -> (fst r).exn)) (fst body).exn
 
   (** val this_arm :
       (((state * Tannot.t pat) * t option) * t) -> L.t option **)
@@ -450,51 +483,24 @@ module Residual =
       (fst body).eff
 
   (** val mk_match :
-      Tannot.t annot -> match_case -> bool -> t -> (((state * Tannot.t
-      pat) * t option) * t) list -> t **)
+      Tannot.t annot -> match_case -> t -> (((state * Tannot.t pat) * t
+      option) * t) list -> t **)
 
-  let mk_match ann c guaranteed_match head arms =
-    let b = B.mk_match ann c (snd head) (map build_arm arms) in
-    (match c with
-     | Try ->
-       let p =
-         if is_none (fst head).exn
-         then { this = (fst head).this; exn = None; eff = (fst head).eff }
-         else { this =
-                (fold_left (fun acc arm -> bounded_join acc (this_arm arm))
-                  arms (fst head).this);
-                exn =
-                (if guaranteed_match
-                 then fold_left (fun acc arm ->
-                        bounded_join acc (exn_arm arm)) arms None
-                 else fold_left (fun acc arm ->
-                        bounded_join acc (exn_arm arm)) arms (fst head).exn);
-                eff =
-                (fold_left (fun acc arm -> (||) acc (eff_arm arm)) arms
-                  (fst head).eff) }
-       in
-       (p, b)
-     | _ ->
-       ({ this =
-         (fold_left (fun acc arm -> bounded_join acc (this_arm arm)) arms
-           None);
-         exn =
-         (fold_left (fun acc arm -> bounded_join acc (exn_arm arm)) arms
-           (fst head).exn);
-         eff =
-         (fold_left (fun acc arm -> (||) acc (eff_arm arm)) arms
-           (fst head).eff) },
-         b))
+  let mk_match ann c head arms =
+    ({ this =
+      (fold_left (fun acc arm -> bounded_join acc (this_arm arm)) arms None);
+      eff =
+      (fold_left (fun acc arm -> (||) acc (eff_arm arm)) arms (fst head).eff) },
+      (B.mk_match ann c (snd head) (map build_arm arms)))
 
   (** val mk_pair : Tannot.t annot -> pair_case -> t -> t -> value * B.t **)
 
   let mk_pair ann c x y =
     let b = B.mk_pair ann c (snd x) (snd y) in
     (match c with
-     | Assert ->
-       ({ this = (Some (L.mk_unit ())); exn =
-         (bounded_join (fst x).exn (fst y).exn); eff = true }, b)
-     | Vector_append -> ({ this = None; exn = None; eff = false }, b)
+     | Assert -> ({ this = (Some (L.mk_unit ())); eff = true }, b)
+     | Vector_append ->
+       ({ this = (Some L.top); eff = ((||) (fst x).eff (fst y).eff) }, b)
      | Cons ->
        let this' =
          match (fst x).this with
@@ -504,40 +510,23 @@ module Residual =
             | None -> None)
          | None -> None
        in
-       ({ this = this'; exn = None; eff = false }, b))
+       ({ this = this'; eff = ((||) (fst x).eff (fst y).eff) }, b))
 
   (** val mk_ref : Tannot.t annot -> id -> value * B.t **)
 
   let mk_ref ann id0 =
-    ({ this = (Some (L.mk_ref (Aux.unwrap id0))); exn = None; eff = false },
+    ({ this = (Some (L.mk_ref (Aux.unwrap id0))); eff = false },
       (B.mk_ref ann id0))
 
   (** val mk_return : Tannot.t annot -> t -> value * B.t **)
 
   let mk_return ann r =
-    ({ this = None; exn = (fst r).exn; eff = true },
-      (B.mk_return ann (snd r)))
+    ({ this = None; eff = true }, (B.mk_return ann (snd r)))
 
-  (** val join_returns : t option -> t -> t **)
+  (** val mk_inline : Tannot.t annot -> t -> value * B.t **)
 
-  let join_returns acc ret =
-    match acc with
-    | Some a ->
-      ({ this = (bounded_join (fst a).this (fst ret).this); exn =
-        (bounded_join (fst a).exn (fst ret).exn); eff =
-        ((||) (fst a).eff (fst ret).eff) }, (snd ret))
-    | None -> ret
-
-  (** val mk_inline : Tannot.t annot -> t option -> t -> value * B.t **)
-
-  let mk_inline ann acc r =
-    let this' =
-      match acc with
-      | Some a -> bounded_join (fst a).this (fst r).this
-      | None -> (fst r).this
-    in
-    ({ this = this'; exn = (fst r).exn; eff = false },
-    (B.mk_inline ann (snd r)))
+  let mk_inline ann r =
+    ({ this = (fst r).this; eff = false }, (B.mk_inline ann (snd r)))
 
   (** val mk_single : Tannot.t annot -> single_case -> t -> value * B.t **)
 
@@ -545,14 +534,11 @@ module Residual =
     let b = B.mk_single ann c (snd r) in
     (match c with
      | Field fld ->
-       (match (fst r).this with
-        | Some rec0 ->
-          ({ this = (Some (L.lookup_field rec0 (Aux.unwrap fld))); exn =
-            (fst r).exn; eff = (fst r).eff }, b)
-        | None -> ({ this = None; exn = (fst r).exn; eff = (fst r).eff }, b))
-     | Throw ->
-       ({ this = None; exn = (bounded_join (fst r).this (fst r).exn); eff =
-         false }, b)
+       ({ this =
+         (option_map (fun rec0 -> L.lookup_field rec0 (Aux.unwrap fld))
+           (fst r).this);
+         eff = (fst r).eff }, b)
+     | Throw -> ({ this = None; eff = true }, b)
      | _ -> ((fst r), b))
 
   (** val mk_var :
@@ -565,9 +551,8 @@ module Residual =
       Tannot.t annot -> Tannot.t zlexp -> t list -> t -> value * B.t **)
 
   let mk_assign ann zl rs exp0 =
-    ({ this = (Some (L.mk_unit ())); exn =
-      (fold_left bounded_join (map (fun r -> (fst r).exn) rs) (fst exp0).exn);
-      eff = true }, (B.mk_assign ann zl (map snd rs) (snd exp0)))
+    ({ this = (Some (L.mk_unit ())); eff = true },
+      (B.mk_assign ann zl (map snd rs) (snd exp0)))
 
   (** val known_fields : (id * t) list -> (id_aux * L.t) list option **)
 
@@ -585,9 +570,8 @@ module Residual =
   (** val mk_struct : Tannot.t annot -> struct_name -> (id * t) list -> t **)
 
   let mk_struct ann sn rs =
-    ({ this = (option_map L.mk_record (known_fields rs)); exn =
-      (fold_left bounded_join (map (fun kv -> (fst (snd kv)).exn) rs) None);
-      eff = (fold_left (||) (map (fun kv -> (fst (snd kv)).eff) rs) false) },
+    ({ this = (option_map L.mk_record (known_fields rs)); eff =
+      (fold_left (||) (map (fun kv -> (fst (snd kv)).eff) rs) false) },
       (B.mk_struct ann sn
         (map (fun kv -> let (k, v) = kv in (k, (snd v))) rs)))
 
@@ -599,14 +583,14 @@ module Residual =
       match (fst base).this with
       | Some b ->
         (match known_fields rs with
-         | Some fs -> L.update_record b fs
+         | Some fs ->
+           (match L.update_record b fs with
+            | Some v -> Some v
+            | None -> Some L.top)
          | None -> None)
       | None -> None
     in
-    ({ this = updated; exn =
-    (fold_left bounded_join (map (fun kv -> (fst (snd kv)).exn) rs)
-      (fst base).exn);
-    eff =
+    ({ this = updated; eff =
     (fold_left (||) (map (fun kv -> (fst (snd kv)).eff) rs) (fst base).eff) },
     (B.mk_struct_update ann sn (snd base)
       (map (fun kv -> let (k, v) = kv in (k, (snd v))) rs)))
@@ -615,59 +599,161 @@ module Residual =
 
   let empty =
     { local_lets = (IdMap.empty :: []); local_vars = (IdMap.empty :: []);
-      toplevel_lets = IdMap.empty; registers = IdMap.empty }
+      toplevel_lets = IdMap.empty; registers = IdMap.empty; returns =
+      (None :: []); handlers = [] }
 
-  (** val join : state -> state -> state **)
+  (** val join_frames :
+      L.t IdMap.t list -> L.t IdMap.t list -> L.t IdMap.t list **)
 
-  let join _UU03c3__UU2081_ _UU03c3__UU2082_ =
-    { local_lets =
-      (zip_with (IdMap.map2 bounded_join) _UU03c3__UU2081_.local_lets
-        _UU03c3__UU2082_.local_lets);
-      local_vars =
-      (zip_with (IdMap.map2 bounded_join) _UU03c3__UU2081_.local_vars
-        _UU03c3__UU2082_.local_vars);
-      toplevel_lets = _UU03c3__UU2081_.toplevel_lets; registers =
-      (IdMap.map2 bounded_join _UU03c3__UU2081_.registers
-        _UU03c3__UU2082_.registers) }
+  let join_frames =
+    zip_with (IdMap.map2 bounded_join)
+
+  (** val join_escape : escape -> escape -> escape **)
+
+  let join_escape e_UU2081_ e_UU2082_ =
+    { esc_value = (L.join e_UU2081_.esc_value e_UU2082_.esc_value);
+      esc_vars = (join_frames e_UU2081_.esc_vars e_UU2082_.esc_vars);
+      esc_registers =
+      (IdMap.map2 bounded_join e_UU2081_.esc_registers
+        e_UU2082_.esc_registers) }
+
+  (** val join_handler : handler -> handler -> handler **)
+
+  let join_handler h_UU2081_ h_UU2082_ =
+    { hd_lets = h_UU2081_.hd_lets; hd_thrown =
+      (option_join join_escape h_UU2081_.hd_thrown h_UU2082_.hd_thrown) }
+
+  (** val set_escapes :
+      escape option list -> handler list -> state -> state **)
+
+  let set_escapes rets hds _UU03c3_ =
+    { local_lets = _UU03c3_.local_lets; local_vars = _UU03c3_.local_vars;
+      toplevel_lets = _UU03c3_.toplevel_lets; registers = _UU03c3_.registers;
+      returns = rets; handlers = hds }
+
+  (** val join : (state * bool) -> (state * bool) -> state * bool **)
+
+  let join b_UU2081_ b_UU2082_ =
+    let (_UU03c3__UU2081_, live_UU2081_) = b_UU2081_ in
+    let (_UU03c3__UU2082_, live_UU2082_) = b_UU2082_ in
+    let _UU03c3_ =
+      if live_UU2081_
+      then if live_UU2082_
+           then { local_lets =
+                  (join_frames _UU03c3__UU2081_.local_lets
+                    _UU03c3__UU2082_.local_lets);
+                  local_vars =
+                  (join_frames _UU03c3__UU2081_.local_vars
+                    _UU03c3__UU2082_.local_vars);
+                  toplevel_lets = _UU03c3__UU2081_.toplevel_lets; registers =
+                  (IdMap.map2 bounded_join _UU03c3__UU2081_.registers
+                    _UU03c3__UU2082_.registers);
+                  returns = _UU03c3__UU2081_.returns; handlers =
+                  _UU03c3__UU2081_.handlers }
+           else _UU03c3__UU2081_
+      else if live_UU2082_ then _UU03c3__UU2082_ else _UU03c3__UU2081_
+    in
+    ((set_escapes
+       (zip_with (option_join join_escape) _UU03c3__UU2081_.returns
+         _UU03c3__UU2082_.returns)
+       (zip_with join_handler _UU03c3__UU2081_.handlers
+         _UU03c3__UU2082_.handlers)
+       _UU03c3_),
+    ((||) live_UU2081_ live_UU2082_))
+
+  (** val live : state -> value -> state * bool **)
+
+  let live _UU03c3_ v =
+    (_UU03c3_, (negb (diverged v)))
+
+  (** val dead : state -> state * bool **)
+
+  let dead _UU03c3_ =
+    (_UU03c3_, false)
+
+  (** val record_return : value -> state -> state **)
+
+  let record_return v _UU03c3_ =
+    match v.this with
+    | Some x ->
+      (match _UU03c3_.returns with
+       | [] -> _UU03c3_
+       | r :: rs ->
+         let e = { esc_value = x; esc_vars = _UU03c3_.local_vars;
+           esc_registers = _UU03c3_.registers }
+         in
+         set_escapes ((option_join join_escape r (Some e)) :: rs)
+           _UU03c3_.handlers _UU03c3_)
+    | None -> _UU03c3_
+
+  (** val record_throw : value -> state -> state **)
+
+  let record_throw v _UU03c3_ =
+    match v.this with
+    | Some x ->
+      (match _UU03c3_.handlers with
+       | [] -> _UU03c3_
+       | h :: hs ->
+         let depth = sub (length _UU03c3_.local_vars) (length h.hd_lets) in
+         let e = { esc_value = x; esc_vars =
+           (skipn depth _UU03c3_.local_vars); esc_registers =
+           _UU03c3_.registers }
+         in
+         let h' = { hd_lets = h.hd_lets; hd_thrown =
+           (option_join join_escape h.hd_thrown (Some e)) }
+         in
+         set_escapes _UU03c3_.returns (h' :: hs) _UU03c3_)
+    | None -> _UU03c3_
+
+  (** val enter_try : state -> state **)
+
+  let enter_try _UU03c3_ =
+    set_escapes _UU03c3_.returns ({ hd_lets = _UU03c3_.local_lets;
+      hd_thrown = None } :: _UU03c3_.handlers) _UU03c3_
+
+  (** val leave_try : state -> state * (L.t * state) option **)
+
+  let leave_try _UU03c3_ =
+    match _UU03c3_.handlers with
+    | [] -> (_UU03c3_, None)
+    | h :: hs ->
+      ((set_escapes _UU03c3_.returns hs _UU03c3_),
+        (option_map (fun e -> (e.esc_value, { local_lets = h.hd_lets;
+          local_vars = e.esc_vars; toplevel_lets = _UU03c3_.toplevel_lets;
+          registers = e.esc_registers; returns = _UU03c3_.returns; handlers =
+          hs })) h.hd_thrown))
 
   (** val from_semilattice : L.t -> value **)
 
   let from_semilattice v =
-    { this = (Some v); exn = None; eff = false }
+    { this = (Some v); eff = false }
 
   (** val pattern_match :
-      l -> match_case -> Tannot.t pat -> t -> (Parse_ast.l, L.t match_result)
-      sum **)
+      l -> Tannot.t pat -> t -> (Parse_ast.l, L.t match_result) sum **)
 
-  let pattern_match l0 c pat0 head_exp =
-    let h = match c with
-            | Try -> (fst head_exp).exn
-            | _ -> (fst head_exp).this
-    in
-    (match h with
-     | Some v -> Coq_inr (Matching.pattern_match pat0 v)
-     | None -> (match c with
-                | Try -> Coq_inr Unmatched
-                | _ -> Coq_inl l0))
+  let pattern_match l0 pat0 head_exp =
+    match (fst head_exp).this with
+    | Some v -> Coq_inr (Matching.pattern_match pat0 v)
+    | None -> Coq_inl l0
 
-  (** val end_match : match_case -> state option -> state list -> state **)
+  (** val end_match :
+      state -> (((state * Tannot.t pat) * t option) * t) list -> state **)
 
-  let end_match _ fallthrough arms =
-    let arms0 =
-      match fallthrough with
-      | Some _UU03c3_ -> _UU03c3_ :: arms
-      | None -> arms
-    in
-    (match arms0 with
-     | [] -> empty
-     | _UU03c3_ :: rest -> fold_left join rest _UU03c3_)
+  let end_match _UU03c3_ arms =
+    fst
+      (fold_left (fun acc pat0 ->
+        let (y, body) = pat0 in
+        let (y0, _) = y in
+        let (_UU03c3_0, _) = y0 in join acc (live _UU03c3_0 (fst body))) arms
+        (dead _UU03c3_))
 
   (** val push_scope : state -> state **)
 
   let push_scope _UU03c3_ =
     { local_lets = (IdMap.empty :: _UU03c3_.local_lets); local_vars =
       (IdMap.empty :: _UU03c3_.local_vars); toplevel_lets =
-      _UU03c3_.toplevel_lets; registers = _UU03c3_.registers }
+      _UU03c3_.toplevel_lets; registers = _UU03c3_.registers; returns =
+      (None :: _UU03c3_.returns); handlers = _UU03c3_.handlers }
 
   (** val pop_scope : state -> state **)
 
@@ -685,7 +771,26 @@ module Residual =
              | [] -> _UU03c3_
              | _ :: _ ->
                { local_lets = lets'; local_vars = vars'; toplevel_lets =
-                 _UU03c3_.toplevel_lets; registers = _UU03c3_.registers })))
+                 _UU03c3_.toplevel_lets; registers = _UU03c3_.registers;
+                 returns = _UU03c3_.returns; handlers = _UU03c3_.handlers })))
+
+  (** val leave_function : state -> value -> state * value **)
+
+  let leave_function _UU03c3_ v =
+    match _UU03c3_.returns with
+    | [] -> (_UU03c3_, v)
+    | r :: rs ->
+      let _UU03c3_0 = pop_scope (set_escapes rs _UU03c3_.handlers _UU03c3_) in
+      (match r with
+       | Some e ->
+         let _UU03c3__ret = { local_lets = _UU03c3_0.local_lets; local_vars =
+           _UU03c3_0.local_vars; toplevel_lets = _UU03c3_0.toplevel_lets;
+           registers = e.esc_registers; returns = _UU03c3_0.returns;
+           handlers = _UU03c3_0.handlers }
+         in
+         ((fst (join (live _UU03c3_0 v) (_UU03c3__ret, true))), { this =
+         (bounded_join v.this (Some e.esc_value)); eff = v.eff })
+       | None -> (_UU03c3_0, v))
 
   (** val lookup_local_let : state -> id -> L.t option **)
 
@@ -727,7 +832,8 @@ module Residual =
       let top' = IdMap.fold IdMap.add _UU03b2_ top0 in
       (shadow, { local_lets = (top' :: rest); local_vars =
       _UU03c3_.local_vars; toplevel_lets = _UU03c3_.toplevel_lets;
-      registers = _UU03c3_.registers })
+      registers = _UU03c3_.registers; returns = _UU03c3_.returns; handlers =
+      _UU03c3_.handlers })
 
   (** val restore_arm : L.t option IdMap.t -> state -> state **)
 
@@ -742,7 +848,8 @@ module Residual =
           | None -> IdMap.remove id0 m) shadow top0
       in
       { local_lets = (top' :: rest); local_vars = _UU03c3_.local_vars;
-      toplevel_lets = _UU03c3_.toplevel_lets; registers = _UU03c3_.registers }
+      toplevel_lets = _UU03c3_.toplevel_lets; registers = _UU03c3_.registers;
+      returns = _UU03c3_.returns; handlers = _UU03c3_.handlers }
 
   (** val state_lookup : state -> id -> L.t **)
 
@@ -751,22 +858,25 @@ module Residual =
     | Coq_inl _ -> L.top
     | Coq_inr v -> v
 
+  (** val set_registers : L.t IdMap.t -> state -> state **)
+
+  let set_registers regs _UU03c3_ =
+    { local_lets = _UU03c3_.local_lets; local_vars = _UU03c3_.local_vars;
+      toplevel_lets = _UU03c3_.toplevel_lets; registers = regs; returns =
+      _UU03c3_.returns; handlers = _UU03c3_.handlers }
+
   (** val assign_id : id -> L.t -> state -> state **)
 
   let assign_id id0 new_v _UU03c3_ =
     match _UU03c3_.local_vars with
-    | [] ->
-      { local_lets = _UU03c3_.local_lets; local_vars = []; toplevel_lets =
-        _UU03c3_.toplevel_lets; registers =
-        (IdMap.add id0 new_v _UU03c3_.registers) }
+    | [] -> set_registers (IdMap.add id0 new_v _UU03c3_.registers) _UU03c3_
     | top0 :: stack ->
       if IdMap.mem id0 _UU03c3_.registers
-      then { local_lets = _UU03c3_.local_lets; local_vars =
-             _UU03c3_.local_vars; toplevel_lets = _UU03c3_.toplevel_lets;
-             registers = (IdMap.add id0 new_v _UU03c3_.registers) }
+      then set_registers (IdMap.add id0 new_v _UU03c3_.registers) _UU03c3_
       else { local_lets = _UU03c3_.local_lets; local_vars =
              ((IdMap.add id0 new_v top0) :: stack); toplevel_lets =
-             _UU03c3_.toplevel_lets; registers = _UU03c3_.registers }
+             _UU03c3_.toplevel_lets; registers = _UU03c3_.registers;
+             returns = _UU03c3_.returns; handlers = _UU03c3_.handlers }
 
   (** val subexp_values : t list -> L.t list **)
 
@@ -782,7 +892,8 @@ module Residual =
     (match L.place_root p with
      | Some id0 ->
        assign_id id0 (L.update_place p x (state_lookup _UU03c3_ id0)) _UU03c3_
-     | None -> _UU03c3_)
+     | None ->
+       set_registers (IdMap.map (fun _ -> L.top) _UU03c3_.registers) _UU03c3_)
 
   (** val assign : Tannot.t zlexp -> t list -> t -> state -> state **)
 
@@ -905,10 +1016,9 @@ module Make =
           bind (Call (f, [], pure)) (fun ret ->
             match ret with
             | Return_inlined arms ->
-              pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline (ctx, None)),
-                annot0)), Match, [], (Some arms))), annot0)),
-                (R.push_scope _UU03c3_)), (Coq_inr
-                ((R.from_semilattice (L.mk_unit ())),
+              pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline ctx), annot0)),
+                Match, [], (Some arms))), annot0)), (R.push_scope _UU03c3_)),
+                (Coq_inr ((R.from_semilattice (L.mk_unit ())),
                 (B.mk_literal annot0 (L_aux (L_unit, (fst annot0)))))))
             | Return_value r ->
               pure ((ctx, _UU03c3_), (Coq_inr (r, (B.mk_app annot0 f [])))))
@@ -960,7 +1070,8 @@ module Make =
      | E_ref id0 -> pure ((ctx, _UU03c3_), (Coq_inr (R.mk_ref annot0 id0)))
      | E_throw exp0 -> wrap (Z_single (ctx, Throw)) exp0
      | E_try (head, arms) ->
-       wrap (Z_match_head (ctx, Try, [], (Some (map unwrap_arm arms)))) head
+       pure (((Z_aux ((Z_try (ctx, (map unwrap_arm arms))), annot0)),
+         (R.enter_try _UU03c3_)), (Coq_inl head))
      | E_assert (exp0, msg) -> wrap (Z_pair_1 (ctx, Assert, msg)) exp0
      | E_var (l0, exp0, body) ->
        let subexps = lexp_subexps l0 in
@@ -980,81 +1091,30 @@ module Make =
        wrap (Z_single (ctx, (Internal_assume constr))) exp0
      | _ -> Runtime_type_error (fst annot0))
 
-  (** val join_inline_return : R.t -> t -> t option **)
+  (** val abandon :
+      (L.t option IdMap.t, R.t, R.state, Tannot.t) zexp_aux -> (t * R.t list)
+      option **)
 
-  let rec join_inline_return ret = function
-  | Z_aux (aux, annot0) ->
-    (match aux with
-     | Z_single (parent, c) ->
-       option_map (fun p -> Z_aux ((Z_single (p, c)), annot0))
-         (join_inline_return ret parent)
-     | Z_return parent ->
-       option_map (fun p -> Z_aux ((Z_return p), annot0))
-         (join_inline_return ret parent)
-     | Z_inline (parent, acc) ->
-       Some (Z_aux ((Z_inline (parent, (Some (R.join_returns acc ret)))),
-         annot0))
-     | Z_exit parent ->
-       option_map (fun p -> Z_aux ((Z_exit p), annot0))
-         (join_inline_return ret parent)
-     | Z_pair_1 (parent, c, e) ->
-       option_map (fun p -> Z_aux ((Z_pair_1 (p, c, e)), annot0))
-         (join_inline_return ret parent)
-     | Z_pair_2 (parent, c, r) ->
-       option_map (fun p -> Z_aux ((Z_pair_2 (p, c, r)), annot0))
-         (join_inline_return ret parent)
-     | Z_list (parent, c, rs, es) ->
-       option_map (fun p -> Z_aux ((Z_list (p, c, rs, es)), annot0))
-         (join_inline_return ret parent)
-     | Z_app (parent, f, rs, es) ->
-       option_map (fun p -> Z_aux ((Z_app (p, f, rs, es)), annot0))
-         (join_inline_return ret parent)
-     | Z_block (parent, rs, es) ->
-       option_map (fun p -> Z_aux ((Z_block (p, rs, es)), annot0))
-         (join_inline_return ret parent)
-     | Z_if_cond (parent, thn, els) ->
-       option_map (fun p -> Z_aux ((Z_if_cond (p, thn, els)), annot0))
-         (join_inline_return ret parent)
-     | Z_if_then (parent, sr, els) ->
-       option_map (fun p -> Z_aux ((Z_if_then (p, sr, els)), annot0))
-         (join_inline_return ret parent)
-     | Z_if_else (parent, thn, sr) ->
-       option_map (fun p -> Z_aux ((Z_if_else (p, thn, sr)), annot0))
-         (join_inline_return ret parent)
-     | Z_match_head (parent, mc, ev, un) ->
-       option_map (fun p -> Z_aux ((Z_match_head (p, mc, ev, un)), annot0))
-         (join_inline_return ret parent)
-     | Z_match_arms_guard (parent, mc, bnd, sr, ev, pt, gm, bd, un) ->
-       option_map (fun p -> Z_aux ((Z_match_arms_guard (p, mc, bnd, sr, ev,
-         pt, gm, bd, un)), annot0)) (join_inline_return ret parent)
-     | Z_match_arms_body (parent, mc, bnd, sr, ev, pt, gd, un) ->
-       option_map (fun p -> Z_aux ((Z_match_arms_body (p, mc, bnd, sr, ev,
-         pt, gd, un)), annot0)) (join_inline_return ret parent)
-     | Z_assign_left (parent, l0, rs, es, e) ->
-       option_map (fun p -> Z_aux ((Z_assign_left (p, l0, rs, es, e)),
-         annot0)) (join_inline_return ret parent)
-     | Z_assign_right (parent, l0, rs) ->
-       option_map (fun p -> Z_aux ((Z_assign_right (p, l0, rs)), annot0))
-         (join_inline_return ret parent)
-     | Z_var_left (parent, l0, rs, es, e1, e2) ->
-       option_map (fun p -> Z_aux ((Z_var_left (p, l0, rs, es, e1, e2)),
-         annot0)) (join_inline_return ret parent)
-     | Z_var_right (parent, l0, rs, e) ->
-       option_map (fun p -> Z_aux ((Z_var_right (p, l0, rs, e)), annot0))
-         (join_inline_return ret parent)
-     | Z_var_body (parent, l0, rs, r) ->
-       option_map (fun p -> Z_aux ((Z_var_body (p, l0, rs, r)), annot0))
-         (join_inline_return ret parent)
-     | Z_struct (parent, sn, rs, f, fes) ->
-       option_map (fun p -> Z_aux ((Z_struct (p, sn, rs, f, fes)), annot0))
-         (join_inline_return ret parent)
-     | Z_struct_update_base (parent, sn, fes) ->
-       option_map (fun p -> Z_aux ((Z_struct_update_base (p, sn, fes)),
-         annot0)) (join_inline_return ret parent)
-     | Z_struct_update (parent, sn, r, rs, f, fes) ->
-       option_map (fun p -> Z_aux ((Z_struct_update (p, sn, r, rs, f, fes)),
-         annot0)) (join_inline_return ret parent))
-  | Z_top -> None
+  let abandon = function
+  | Z_single (parent, _) -> Some (parent, [])
+  | Z_return parent -> Some (parent, [])
+  | Z_exit parent -> Some (parent, [])
+  | Z_pair_1 (parent, _, _) -> Some (parent, [])
+  | Z_pair_2 (parent, _, r) -> Some (parent, (r :: []))
+  | Z_list (parent, _, rs, _) -> Some (parent, rs)
+  | Z_app (parent, _, rs, _) -> Some (parent, rs)
+  | Z_block (parent, rs, _) -> Some (parent, rs)
+  | Z_if_cond (parent, _, _) -> Some (parent, [])
+  | Z_match_head (parent, _, _, _) -> Some (parent, [])
+  | Z_assign_left (parent, _, rs, _, _) -> Some (parent, rs)
+  | Z_assign_right (parent, _, rs) -> Some (parent, (rev rs))
+  | Z_var_left (parent, _, rs, _, _, _) -> Some (parent, rs)
+  | Z_var_right (parent, _, rs, _) -> Some (parent, (rev rs))
+  | Z_struct (parent, _, rs, _, _) -> Some (parent, (map snd rs))
+  | Z_struct_update_base (parent, _, _) -> Some (parent, [])
+  | Z_struct_update (parent, _, base, rs, _, _) ->
+    Some (parent, (app (map snd rs) (base :: [])))
+  | _ -> None
 
   (** val next :
       (L.t option IdMap.t, R.t, R.state, Tannot.t) zexp_aux -> Tannot.t annot
@@ -1063,16 +1123,41 @@ module Make =
   let next aux annot0 _UU03c3_ focus =
     match aux with
     | Z_single (parent, _UU03b3_) ->
-      pure ((parent, _UU03c3_), (Coq_inr (R.mk_single annot0 _UU03b3_ focus)))
+      let _UU03c3_' =
+        match _UU03b3_ with
+        | Throw -> R.record_throw (fst focus) _UU03c3_
+        | _ -> _UU03c3_
+      in
+      pure ((parent, _UU03c3_'), (Coq_inr
+        (R.mk_single annot0 _UU03b3_ focus)))
     | Z_return parent ->
-      (match join_inline_return focus parent with
-       | Some parent' ->
-         pure ((parent', _UU03c3_), (Coq_inr (R.mk_return annot0 focus)))
-       | None -> Early_return (fst focus))
-    | Z_inline (parent, acc) ->
-      pure ((parent, (R.pop_scope _UU03c3_)), (Coq_inr
-        (R.mk_inline annot0 acc focus)))
-    | Z_exit _ -> Exit (fst focus)
+      pure ((parent, (R.record_return (fst focus) _UU03c3_)), (Coq_inr
+        (R.mk_return annot0 focus)))
+    | Z_inline parent ->
+      let (_UU03c3_', v) = R.leave_function _UU03c3_ (fst focus) in
+      pure ((parent, _UU03c3_'), (Coq_inr
+        (R.mk_inline annot0 (v, (snd focus)))))
+    | Z_try (parent, arms) ->
+      let (_UU03c3_', thrown) = R.leave_try _UU03c3_ in
+      (match thrown with
+       | Some p ->
+         let (v, _UU03c3__h) = p in
+         pure (((Z_aux ((Z_match_head ((Z_aux ((Z_try_handlers (parent,
+           (_UU03c3_', focus))), annot0)), Try, [], (Some arms))), annot0)),
+           _UU03c3__h), (Coq_inr ({ R.this = (Some v); R.eff =
+           (R.eff (fst focus)) }, (snd focus))))
+       | None -> pure ((parent, _UU03c3_'), (Coq_inr focus)))
+    | Z_try_handlers (parent, p) ->
+      let (_UU03c3__b, body) = p in
+      pure ((parent,
+        (fst
+          (R.join (R.live _UU03c3__b (fst body))
+            (R.live _UU03c3_ (fst focus))))),
+        (Coq_inr ({ R.this =
+        (R.bounded_join (R.this (fst body)) (R.this (fst focus))); R.eff =
+        ((||) (R.eff (fst body)) (R.eff (fst focus))) }, (snd focus))))
+    | Z_exit parent ->
+      pure ((parent, _UU03c3_), (Coq_inr (R.mk_exit annot0 focus)))
     | Z_pair_1 (parent, _UU03b3_, y) ->
       pure (((Z_aux ((Z_pair_2 (parent, _UU03b3_, focus)), annot0)),
         _UU03c3_), (Coq_inl y))
@@ -1101,11 +1186,11 @@ module Make =
                    (match evaluated with
                     | [] ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr focus))
                     | _ :: _ ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr
                         (R.mk_list annot0 Tuple (focus :: evaluated)))))
                  | Return_value r ->
@@ -1137,11 +1222,11 @@ module Make =
                    (match evaluated with
                     | [] ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr focus))
                     | _ :: _ ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr
                         (R.mk_list annot0 Tuple (focus :: evaluated)))))
                  | Return_value r ->
@@ -1162,11 +1247,11 @@ module Make =
                    (match evaluated with
                     | [] ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr focus))
                     | _ :: _ ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr
                         (R.mk_list annot0 Tuple (focus :: evaluated)))))
                  | Return_value r ->
@@ -1198,11 +1283,11 @@ module Make =
                    (match evaluated with
                     | [] ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr focus))
                     | _ :: _ ->
                       pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline
-                        (parent, None)), annot0)), Match, [], (Some arms))),
+                        parent), annot0)), Match, [], (Some arms))),
                         annot0)), (R.push_scope _UU03c3_)), (Coq_inr
                         (R.mk_list annot0 Tuple (focus :: evaluated)))))
                  | Return_value r ->
@@ -1220,12 +1305,12 @@ module Make =
               | Return_inlined arms ->
                 (match evaluated with
                  | [] ->
-                   pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline (parent,
-                     None)), annot0)), Match, [], (Some arms))), annot0)),
+                   pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline parent),
+                     annot0)), Match, [], (Some arms))), annot0)),
                      (R.push_scope _UU03c3_)), (Coq_inr focus))
                  | _ :: _ ->
-                   pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline (parent,
-                     None)), annot0)), Match, [], (Some arms))), annot0)),
+                   pure (((Z_aux ((Z_match_head ((Z_aux ((Z_inline parent),
+                     annot0)), Match, [], (Some arms))), annot0)),
                      (R.push_scope _UU03c3_)), (Coq_inr
                      (R.mk_list annot0 Tuple (focus :: evaluated)))))
               | Return_value r ->
@@ -1240,13 +1325,11 @@ module Make =
          pure ((parent, _UU03c3_), (Coq_inr
            (R.mk_block annot0 (focus :: evaluated))))
        | u :: us ->
-         if is_none (R.this (fst focus))
-         then pure ((parent, _UU03c3_), (Coq_inr focus))
-         else if R.is_unit (fst focus)
-              then pure (((Z_aux ((Z_block (parent, evaluated, us)),
-                     annot0)), _UU03c3_), (Coq_inl u))
-              else pure (((Z_aux ((Z_block (parent, (focus :: evaluated),
-                     us)), annot0)), _UU03c3_), (Coq_inl u)))
+         if R.is_unit (fst focus)
+         then pure (((Z_aux ((Z_block (parent, evaluated, us)), annot0)),
+                _UU03c3_), (Coq_inl u))
+         else pure (((Z_aux ((Z_block (parent, (focus :: evaluated), us)),
+                annot0)), _UU03c3_), (Coq_inl u)))
     | Z_if_cond (parent, t0, e) ->
       if R.is_true (fst focus)
       then pure (((Z_aux ((Z_block (parent, (focus :: []), [])), annot0)),
@@ -1262,25 +1345,26 @@ module Make =
         _UU03c3__i), (Coq_inl e))
     | Z_if_else (parent, i, p) ->
       let (_UU03c3__t, t0) = p in
-      pure ((parent, (R.join _UU03c3__t _UU03c3_)), (Coq_inr
-        (R.mk_ite annot0 i t0 focus)))
+      pure ((parent,
+        (fst
+          (R.join (R.live _UU03c3__t (fst t0)) (R.live _UU03c3_ (fst focus))))),
+        (Coq_inr (R.mk_ite annot0 i t0 focus)))
     | Z_match_head (parent, _UU03b3_, evaluated, unevaluated) ->
       (match unevaluated with
        | Some l0 ->
          (match l0 with
           | [] ->
-            pure ((parent,
-              (R.end_match _UU03b3_ (Some _UU03c3_)
-                (map (fun pat0 ->
-                  let (y, _) = pat0 in
-                  let (y1, _) = y in let (_UU03c3_0, _) = y1 in _UU03c3_0)
-                  evaluated))),
-              (Coq_inr (R.mk_match annot0 _UU03b3_ false focus evaluated)))
+            let _UU03c3_' =
+              match _UU03b3_ with
+              | Try -> R.record_throw (fst focus) _UU03c3_
+              | _ -> _UU03c3_
+            in
+            pure ((parent, (R.end_match _UU03c3_' evaluated)), (Coq_inr
+              (R.mk_match annot0 _UU03b3_ focus evaluated)))
           | p :: arms ->
             let (p0, body) = p in
             let (pat0, guard) = p0 in
-            bind
-              (lift_sum (R.pattern_match (fst annot0) _UU03b3_ pat0 focus))
+            bind (lift_sum (R.pattern_match (fst annot0) pat0 focus))
               (fun mr ->
               match mr with
               | Matched _UU03b2_ ->
@@ -1313,19 +1397,18 @@ module Make =
                 pure (((Z_aux ((Z_match_head (parent, _UU03b3_, evaluated,
                   (Some arms))), annot0)), _UU03c3_), (Coq_inr focus))))
        | None ->
-         pure ((parent,
-           (R.end_match _UU03b3_ None
-             (map (fun pat0 ->
-               let (y, _) = pat0 in
-               let (y1, _) = y in let (_UU03c3_0, _) = y1 in _UU03c3_0)
-               evaluated))),
-           (Coq_inr (R.mk_match annot0 _UU03b3_ true focus evaluated))))
+         pure ((parent, (R.end_match _UU03c3_ evaluated)), (Coq_inr
+           (R.mk_match annot0 _UU03b3_ focus evaluated))))
     | Z_match_arms_guard (parent, _UU03b3_, shadow, p, evaluated, pat0,
                           guaranteed_match, body, unevaluated) ->
       let (_UU03c3__h, h) = p in
-      if (&&) (is_none (R.this (fst focus)))
-           (negb (is_none (R.exn (fst focus))))
-      then pure ((parent, (R.restore_arm shadow _UU03c3_)), (Coq_inr focus))
+      if R.diverged (fst focus)
+      then let unevaluated' = if guaranteed_match then None else unevaluated
+           in
+           pure (((Z_aux ((Z_match_head (parent, _UU03b3_,
+             (((((R.restore_arm shadow _UU03c3_), pat0), None),
+             focus) :: evaluated), unevaluated')), annot0)), _UU03c3__h),
+             (Coq_inr h))
       else if R.is_true (fst focus)
            then let unevaluated' =
                   if guaranteed_match then None else unevaluated
@@ -1414,6 +1497,12 @@ module Make =
   | Coq_inl exp0 -> down ctx _UU03c3_ exp0
   | Coq_inr v ->
     (match ctx with
-     | Z_aux (aux, annot0) -> next aux annot0 _UU03c3_ v
+     | Z_aux (aux, annot0) ->
+       (match if R.diverged (fst v) then abandon aux else None with
+        | Some p ->
+          let (parent, evaluated) = p in
+          pure ((parent, _UU03c3_), (Coq_inr
+            (R.mk_diverged annot0 evaluated v)))
+        | None -> next aux annot0 _UU03c3_ v)
      | Z_top -> pure ((Z_top, _UU03c3_), (Coq_inr v)))
  end

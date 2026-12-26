@@ -1844,6 +1844,13 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     | _, _ => V_top
     end.
 
+  (** An unknown bitvector with the same length as [bv]. *)
+  Definition forget_bits (bv : Dbv.t) : value :=
+    match DZ.concrete (T.bits_length bv) with
+    | Some n => V_bitvector (N.iter (Z.to_N n) (Dbv.append Dbv.unknown_bit) Dbv.zwbv)
+    | None => V_top
+    end.
+
   (** Read / set element at (Sail-level) index [i] of a [V_vector]. We
       follow the [dec] convention used by [access] / [update_list] in
       [Sail_lib]: a vector of length [N] stores list position [N - 1 - i]
@@ -1875,8 +1882,25 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     | _ => V_top
     end.
 
+  (** The result of replacing an unknown element of [xs] by [x], so every
+      element is either unchanged or [x]. For a bitvector we only keep the
+      length. *)
+  Definition set_unknown_elem (xs : value) (x : value) : value :=
+    match xs with
+    | V_vector vs => V_vector (List.map (fun v => join v x) vs)
+    | V_bitvector bv => forget_bits bv
+    | _ => V_top
+    end.
+
   Module Matching (Tannot : TypeAnnot.S).
     Import PatternMatch.
+
+    (** Demote a certain match to a possible one. *)
+    Definition maybe (r : match_result value) : match_result value :=
+      match r with
+      | Matched b => MaybeMatched b
+      | _ => r
+      end.
 
     (** Compare a concrete bitvector literal [lit_bs] against an abstract
         [V_bitvector] value [bv]. Matched only when [bv] is exactly the
@@ -1908,6 +1932,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
       | (Ast.L_bin s,     V_bitvector vs) => match_bitvector_lit (of_bin_lit s) vs
       | (Ast.L_string s1, V_string s2   ) => simple_match_when value (String.eqb s1 s2)
       | (Ast.L_real r1,   V_real r2     ) => simple_match_when value (QArith_base.Qeq_bool r1 r2)
+      | (_,               V_top         ) => MaybeMatched (empty_bindings value)
       | _ => Unmatched
       end.
 
@@ -1915,9 +1940,13 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
         matter for let-bindings and the simple tuple/constructor matches used
         across the test suite; anything we don't understand defaults to
         [simple_match] (matched with no bindings), which is the same stub
-        behaviour we had before. *)
+        behaviour we had before. Matching against [V_top] binds every
+        variable in the pattern to [V_top], and never rules out the arm. *)
     Fixpoint pattern_match (p : Ast.pat Tannot.t) (v : value) {struct p} : match_result value :=
       let 'Ast.P_aux aux _ := p in
+      let match_unknown (ps : list (Ast.pat Tannot.t)) :=
+        List.fold_left (fun acc p => acc ⋈ pattern_match p V_top) ps (simple_match value)
+      in
       match aux with
       | Ast.P_lit lit => pattern_match_literal lit v
       | Ast.P_wild => simple_match value
@@ -1959,7 +1988,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                        ps (simple_match value, vs))
               else
                 Unmatched
-          | _ => simple_match value
+          | _ => match_unknown ps
           end
       | Ast.P_app ctor ps =>
           match v with
@@ -1990,7 +2019,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
               else
                 Unmatched
               end
-          | V_top => simple_match value
+          | V_top => maybe (match_unknown ps)
           | _ => Unmatched
           end
       | Ast.P_struct _ field_pats _ =>
@@ -2004,7 +2033,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                   | Some fv => acc ⋈ pattern_match fpat fv
                   end)
                 field_pats (simple_match value)
-          | V_top => simple_match value
+          | V_top => List.fold_left (fun acc (fp : Ast.id * Ast.pat Tannot.t) => acc ⋈ pattern_match (snd fp) V_top) field_pats (simple_match value)
           | _ => Unmatched
           end
       | Ast.P_vector_concat ps =>
@@ -2040,7 +2069,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                        | TypeAnnot.Types.No_split => (Unmatched, off)
                        end)
                      ps (simple_match value, total))
-          | V_top => simple_match value
+          | V_top => match_unknown ps
           | _ => Unmatched
           end
       | Ast.P_list ps =>
@@ -2059,7 +2088,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                        ps (simple_match value, vs))
               else
                 Unmatched
-          | V_top => simple_match value
+          | V_top => maybe (match_unknown ps)
           | _ => Unmatched
           end
       | Ast.P_cons head_pat tail_pat =>
@@ -2069,7 +2098,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
           | V_list (h :: t) =>
               pattern_match head_pat h ⋈ pattern_match tail_pat (V_list t)
           | V_list [] => Unmatched
-          | V_top => simple_match value
+          | V_top => maybe (pattern_match head_pat V_top ⋈ pattern_match tail_pat V_top)
           | _ => Unmatched
           end
       | Ast.P_vector_subrange id n m =>
@@ -2106,7 +2135,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                          end)
                        ps (simple_match value, vs))
               else Unmatched
-          | V_top => simple_match value
+          | V_top => match_unknown ps
           | _ => Unmatched
           end
       | _ => simple_match value
@@ -2132,9 +2161,9 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     end.
 
   (** <<update_place p x v>> updates the value [v], by replacing the
-      subvalue at [p] with [x]. A vector index or range bound we can't
-      pin down to a concrete integer leaves [v] unchanged — the caller's
-      residual still records the write. *)
+      subvalue at [p] with [x]. If we can't pin down a vector index or
+      range bound to a concrete integer, then any of the elements could have
+      been written. *)
   Fixpoint update_place (p : place value) (x : value) (v : value) : value :=
     match p with
     | PL_id _ _ => x
@@ -2144,12 +2173,19 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
     | PL_vector p' n =>
         match concrete_int n with
         | Some i => update_place p' (set_vector_elem (read_place p' v) i x) v
-        | None => v
+        | None => update_place p' (set_unknown_elem (read_place p' v) x) v
         end
     | PL_vector_range p' hi lo =>
         match concrete_int hi, concrete_int lo with
         | Some h, Some l => update_place p' (set_bv_range (read_place p' v) h l x) v
-        | _, _ => v
+        | _, _ =>
+            let base :=
+              match read_place p' v with
+              | V_bitvector bv => forget_bits bv
+              | _ => V_top
+              end
+            in
+            update_place p' base v
         end
     end.
 
@@ -2158,8 +2194,8 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
       bitvector concatenation targets slice a known-width [V_bitvector]
       by each sub-target's width (the leftmost sub-target gets the high
       bits, following [Order dec]). Whenever we can't split — unknown
-      value shape, unknown width — we return no updates for the
-      remaining places, leaving those variables' state unchanged. *)
+      value shape, unknown width — the remaining places are written with
+      [⊤]. *)
   Fixpoint destructure_assignment (d : destructure value) (v : value) : list (place value * value) :=
     match d with
     | DL_place p => [(p, v)]
@@ -2171,7 +2207,7 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                | d :: ds', v :: vs' => destructure_assignment d v ++ go ds' vs'
                | _, _ => []
                end) ds vs
-        | _ => []
+        | _ => List.concat (List.map (fun d => destructure_assignment d V_top) ds)
         end
     | DL_vector_concat sds =>
         match concrete_bv_length v with
@@ -2183,9 +2219,9 @@ Module Dom (DZ : SAIL_INT) (Dbv : SAIL_BITS) (T : SAIL_BITS_INT Dbv DZ) <: SAIL_
                    let wz := Z.of_nat w in
                    let lo := (cur_hi + 1 - wz)%Z in
                    destructure_assignment d (bv_slice v (Z.to_N lo) (N.of_nat w)) ++ go rest (cur_hi - wz)%Z
-               | (TypeAnnot.Types.No_split, _) :: _ => []
+               | (TypeAnnot.Types.No_split, d) :: rest => destructure_assignment d V_top ++ go rest cur_hi
                end) sds (total - 1)%Z
-        | None => []
+        | None => List.concat (List.map (fun '(_, d) => destructure_assignment d V_top) sds)
         end
     end.
 
