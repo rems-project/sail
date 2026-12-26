@@ -27,6 +27,7 @@ elif [ "$1" = "other" ]; then
     test/suites/runner.py -s format || returncode=1
     test/suites/runner.py -s oneoff || returncode=1
     test/suites/runner.py -s float || returncode=1
+    test/suites/runner.py -s partial || returncode=1
     test/lsp/run_tests.py || returncode=1
 elif [ "$1" = "rocq" ]; then
     test/suites/runner.py -s rocq || returncode=1

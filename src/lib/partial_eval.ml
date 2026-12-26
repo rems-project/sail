@@ -677,7 +677,9 @@ module Make (Lattice : SAIL_VALUE) = struct
   let zexp_aux_parent = function
     | Z_single (p, _)
     | Z_return p
-    | Z_inline (p, _)
+    | Z_inline p
+    | Z_try (p, _)
+    | Z_try_handlers (p, _)
     | Z_exit p
     | Z_pair_1 (p, _, _)
     | Z_pair_2 (p, _, _)
@@ -720,12 +722,7 @@ module Make (Lattice : SAIL_VALUE) = struct
         | None -> string Util.(clear @@ green ".")
         | Some v -> string Util.(clear @@ green @@ Lattice.string_of_value v)
       in
-      let exn_doc =
-        match v.exn with
-        | None -> string Util.(clear @@ red ".")
-        | Some v -> string Util.(clear @@ red @@ Lattice.string_of_value v)
-      in
-      this_doc ^^ space ^^ exn_doc ^^ space ^^ string Util.(clear @@ yellow @@ string_of_bool v.eff) ^^ p_doc
+      this_doc ^^ space ^^ string Util.(clear @@ yellow @@ string_of_bool v.eff) ^^ p_doc
 
     let doc_pair c l r =
       match c with
@@ -786,7 +783,9 @@ module Make (Lattice : SAIL_VALUE) = struct
                          )
                     ^^ break 1 ^^ rbrace
                     )
-              | Z_inline (parent, _) -> string "internal_inlined" ^^ space ^^ hole n
+              | Z_inline _ -> string "internal_inlined" ^^ space ^^ hole n
+              | Z_try _ -> doc_match Try (hole n) (string "...")
+              | Z_try_handlers (_, (_, body)) -> doc_match Try (doc_residual body) (hole n)
               | Z_if_cond (_, t, e) -> doc_ite (hole n) (doc_exp t) (doc_exp e)
               | Z_if_then (_, (_, i), e) -> doc_ite (doc_residual i) (hole n) (doc_exp e)
               | Z_if_else (_, i, (_, t)) -> doc_ite (doc_residual i) (doc_residual t) (hole n)
@@ -965,53 +964,22 @@ module Make (Lattice : SAIL_VALUE) = struct
     let step p =
       let rec go state = function
         | Pure ((ctx, state), focus) -> (
-            match is_finished { ctx; state; focus } with
-            | Some v -> (
+            match (is_finished { ctx; state; focus }, focus) with
+            | Some v, Extraction.Datatypes.Coq_inr (_, residual) -> (
+                let state, v = Zinterp.R.leave_function state v in
                 match Stack.pop_opt stack with
                 | Some cont -> (
-                    let state = Zinterp.R.pop_scope state in
                     match cont (Zinterp.Return_value v) with
                     | Pure ((ctx', _), focus') -> go state (Pure ((ctx', state), focus'))
                     | other -> go state other
                   )
-                | None -> { ctx; state; focus }
+                | None -> { ctx; state; focus = Extraction.Datatypes.Coq_inr (v, residual) }
               )
-            | None -> { ctx; state; focus }
+            | _ -> { ctx; state; focus }
           )
-        | Early_return v -> (
-            match Stack.pop_opt stack with
-            | Some cont -> (
-                let state = Zinterp.R.pop_scope state in
-                match cont (Zinterp.Return_value v) with
-                | Pure ((ctx', _), focus') -> go state (Pure ((ctx', state), focus'))
-                | other -> go state other
-              )
-            | None ->
-                (* If we see [E_return e] at the very top of a REPL
-                 expression, treat it as [e]
-                 [e]. *)
-                {
-                  ctx = Z_top;
-                  state;
-                  focus =
-                    Extraction.Datatypes.Coq_inr
-                      (v, E_aux (E_lit (mk_lit L_unit), (Parse_ast.Unknown, Type_check.empty_tannot)));
-                }
-          )
-        | Exit v ->
-            Stack.clear stack;
-            {
-              ctx = Z_top;
-              state;
-              focus =
-                Extraction.Datatypes.Coq_inr
-                  ( v,
-                    E_aux
-                      ( E_exit (E_aux (E_lit (mk_lit L_unit), (Parse_ast.Unknown, Type_check.empty_tannot))),
-                        (Parse_ast.Unknown, Type_check.empty_tannot)
-                      )
-                  );
-            }
+        (* These are tracked in the state, as only some executions might escape *)
+        | Early_return _ | Exit _ ->
+            Reporting.unreachable Parse_ast.Unknown __POS__ "Function return or exit in partial evaluator monad"
         | Call (id, args, cont) -> (
             match Util.option_all (List.map (fun r -> r.Zinterp.R.this) args) with
             | Some args' ->
@@ -1026,24 +994,15 @@ module Make (Lattice : SAIL_VALUE) = struct
                     ctx = Z_aux (Z_match_head (Z_top, Match, [], Some arms), annot);
                     state = Zinterp.R.push_scope state;
                     focus =
-                      Extraction.Datatypes.Coq_inr
-                        ({ this = Some arg; exn = None; eff = false }, B.mk_id annot (mk_id "funarg#"));
+                      Extraction.Datatypes.Coq_inr ({ this = Some arg; eff = false }, B.mk_id annot (mk_id "funarg#"));
                   }
                 )
                 else if Type_check.Env.is_outcome id gstate.typecheck_env then
                   go state
-                    (cont
-                       (Zinterp.Return_value
-                          { this = Some (Lattice.mk_ctor (unaux_id id) args'); exn = None; eff = false }
-                       )
-                    )
+                    (cont (Zinterp.Return_value { this = Some (Lattice.mk_ctor (unaux_id id) args'); eff = false }))
                 else if Type_check.Env.is_union_constructor id gstate.typecheck_env then
                   go state
-                    (cont
-                       (Zinterp.Return_value
-                          { this = Some (Lattice.mk_ctor (unaux_id id) args'); exn = None; eff = false }
-                       )
-                    )
+                    (cont (Zinterp.Return_value { this = Some (Lattice.mk_ctor (unaux_id id) args'); eff = false }))
                 else if Type_check.Env.is_extern id gstate.typecheck_env "interpreter" then (
                   let extern = Type_check.Env.get_extern id gstate.typecheck_env "interpreter" in
                   if extern = "reg_deref" then (
@@ -1061,13 +1020,12 @@ module Make (Lattice : SAIL_VALUE) = struct
                         )
                       | _ -> Lattice.top
                     in
-                    go state (cont (Zinterp.Return_value { this = Some v; exn = None; eff = false }))
+                    go state (cont (Zinterp.Return_value { this = Some v; eff = false }))
                   )
                   else (
                     let is_pure = Type_check.Env.is_pure_extern id gstate.typecheck_env in
                     match StringMap.find_opt extern gstate.primops with
-                    | Some op ->
-                        go state (cont (Zinterp.Return_value { this = Some (op args'); exn = None; eff = not is_pure }))
+                    | Some op -> go state (cont (Zinterp.Return_value { this = Some (op args'); eff = not is_pure }))
                     | None -> failwith ("no primop: " ^ extern)
                   )
                 )
@@ -1077,8 +1035,7 @@ module Make (Lattice : SAIL_VALUE) = struct
                   match fdef with
                   | None -> (
                       match StringMap.find_opt (string_of_id id) gstate.primops with
-                      | Some op ->
-                          go state (cont (Zinterp.Return_value { this = Some (op args'); exn = None; eff = false }))
+                      | Some op -> go state (cont (Zinterp.Return_value { this = Some (op args'); eff = false }))
                       | None -> failwith ("unknown function: " ^ string_of_id id)
                     )
                   | Some fdef ->
@@ -1091,7 +1048,7 @@ module Make (Lattice : SAIL_VALUE) = struct
                           state = Zinterp.R.push_scope state;
                           focus =
                             Extraction.Datatypes.Coq_inr
-                              ({ this = Some arg; exn = None; eff = false }, B.mk_id annot (mk_id "funarg#"));
+                              ({ this = Some arg; eff = false }, B.mk_id annot (mk_id "funarg#"));
                         }
                       )
                 )
@@ -1099,13 +1056,13 @@ module Make (Lattice : SAIL_VALUE) = struct
           )
         | Get_config (l, key, typ, cont) -> (
             match Config_json.find_json ~at:l key gstate.config with
-            | None -> go state (cont { this = Some Lattice.top; exn = None; eff = false })
+            | None -> go state (cont { this = Some Lattice.top; eff = false })
             | Some json ->
                 let value = Config_json.value_from_json ~at:l gstate.typecheck_env typ json in
-                go state (cont { this = Some (Lattice.abst value); exn = None; eff = false })
+                go state (cont { this = Some (Lattice.abst value); eff = false })
           )
         | Runtime_type_error l -> raise (Reporting.err_general l "Type error")
-        | Get_undefined (_, _, cont) -> go state (cont { this = Some Lattice.top; exn = None; eff = false })
+        | Get_undefined (_, _, cont) -> go state (cont { this = Some Lattice.top; eff = false })
         (* The partial evaluator tracks variable state itself, so the type of places is empty *)
         | Read_var _ | Write_var _ ->
             Reporting.unreachable Parse_ast.Unknown __POS__ "Variable access in partial evaluator monad"

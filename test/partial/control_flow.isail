@@ -1,0 +1,41 @@
+:partial ret_state()
+:run
+:partial exn_value()
+:run
+:partial rethrow()
+:run
+:partial shadow()
+:run
+:partial vars()
+:run
+:partial dead_branch()
+:run
+:partial ret_in_try()
+:run
+:partial arg_div()
+:run
+:partial guards()
+:run
+:partial mbool()
+:run
+:partial munion()
+:run
+:partial loop()
+:run
+:partial both()
+:run
+:partial tup()
+:run
+:partial vecidx()
+:run
+:partial mpair()
+:run
+:partial cond_exit()
+:run
+:partial early_return()
+:run
+:partial throw_write()
+:run
+:partial regidx()
+:run
+:quit

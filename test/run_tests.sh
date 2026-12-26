@@ -28,7 +28,7 @@ printf "\n==========================================\n"
 printf "Exec tests\n"
 printf "==========================================\n"
 
-TEST_PAR=8 ./suites/runner.py -s exec.c -s exec.cpp -s exec.interpreter -s exec.ocaml -s exec.partial
+TEST_PAR=8 ./suites/runner.py -s exec.c -s exec.cpp -s exec.interpreter -s exec.ocaml -s exec.partial -s partial
 
 printf "\n==========================================\n"
 printf "SMT tests\n"
