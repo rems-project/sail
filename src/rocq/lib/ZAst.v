@@ -124,10 +124,12 @@ Inductive match_case : Set :=
 Inductive zexp_aux {V : Type} {R : Set} {S : Type} {A : Set} : Type :=
 | Z_single : zexp → single_case → zexp_aux
 | Z_return : zexp → zexp_aux
-(* The [option R] accumulates the join of every value the inlined function body
-   has [return]ed early, so that returns from speculative branches are joined
-   rather than escaping the whole computation. *)
-| Z_inline : zexp → option R → zexp_aux
+| Z_inline : zexp → zexp_aux
+(* The body of a [try], with its handlers. *)
+| Z_try : zexp → list (pat A * option (exp A) * exp A) → zexp_aux
+(* The handlers of a [try] whose body may have thrown. Holds the result of the
+   body for when it did not. *)
+| Z_try_handlers : zexp → S * R → zexp_aux
 | Z_exit : zexp → zexp_aux
 | Z_pair_1 : zexp → pair_case → exp A → zexp_aux
 | Z_pair_2 : zexp → pair_case → R → zexp_aux
@@ -351,30 +353,54 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
   Module Matching := L.Matching Tannot.
   Module Destructure := Assignment.Typed Tannot.
 
+  (** The value of an expression, on the executions where it has one.
+
+      [this] is [None] when evaluation has diverged, i.e. no execution gets
+      past the expression, because every one of them has thrown an exception,
+      returned from the enclosing function, or exited.
+      Nothing after a diverged expression is evaluated. An expression for
+      which only some executions escape has a [this] value describing the
+      rest, and the ones that escaped are recorded in the [state]. *)
   Record value := {
-      (* The actual value returned by some expression. [None] acts a
-         bottom value for expressions that don't have a value like
-         return and throw. *)
       this : option L.t;
-      (* This value represents the set of possible exceptions returned
-         by an expression. *)
-      exn  : option L.t;
       (* Track whether the value came from a side-effecting
          expression. This effectively blocks most simplifications. *)
       eff  : bool;
     }.
 
+  (** The executions that have escaped to a handler or a function's return:
+      the join of the values they threw or returned, and the join of the
+      states they did so in. *)
+  Record escape := {
+      esc_value     : L.t;
+      esc_vars      : list (IdMap.t L.t);
+      esc_registers : IdMap.t L.t;
+    }.
+
+  (** A [try] whose body is being evaluated. Let-bindings are immutable, so a
+      handler sees the bindings from when the [try] was entered, whatever was
+      in scope at the [throw]. *)
+  Record handler := {
+      hd_lets   : list (IdMap.t L.t);
+      hd_thrown : option escape;
+    }.
+
+  (** The local and register fields describe the executions that are still
+      running. [returns] has an entry for each enclosing function, and
+      [handlers] for each enclosing [try], innermost first. *)
   Record state := {
       local_lets    : list (IdMap.t L.t);
       local_vars    : list (IdMap.t L.t);
       toplevel_lets : IdMap.t L.t;
       registers     : IdMap.t L.t;
+      returns       : list (option escape);
+      handlers      : list handler;
     }.
 
   Definition t : Set := value * B.t.
 
   Definition is_unit (v : value) : bool :=
-    option_is L.is_unit (this v) && is_none (exn v) && negb (eff v).
+    option_is L.is_unit (this v) && negb (eff v).
 
   (* [is_true] / [is_false] don't gate on [eff]: the partial evaluator runs
      side effects eagerly (writes update state in place, prints go straight
@@ -382,10 +408,12 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
      have already happened. If the value is concretely a [bool], we can pick
      the matching branch even if the producing expression was effectful. *)
   Definition is_true (v : value) : bool :=
-    option_is L.is_true (this v) && is_none (exn v).
+    option_is L.is_true (this v).
 
   Definition is_false (v : value) : bool :=
-    option_is L.is_false (this v) && is_none (exn v).
+    option_is L.is_false (this v).
+
+  Definition diverged (v : value) : bool := is_none (this v).
 
   Definition bounded_join (o₁ o₂ : option L.t) : option L.t := option_join L.join o₁ o₂.
 
@@ -396,32 +424,33 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
 
   Definition mk_block (ann : annot Tannot.t) (rs : list t) :=
     match rs with
-    | [] => ({| this := Some (L.mk_unit ()); exn := ⊥; eff := false |}, B.mk_block ann [])
+    | [] => ({| this := Some (L.mk_unit ()); eff := false |}, B.mk_block ann [])
     | r :: _ => (
         {|
           this := this (fst r);
-          exn  := List.fold_left bounded_join (List.map (fun r => exn (fst r)) rs) None;
           eff  := List.fold_left orb (List.map (fun r => eff (fst r)) rs) false
         |},
         B.mk_block ann (List.map snd rs)
       )
     end.
 
+  (** The residual of an expression where evaluating the subexpression [r]
+      diverged. The subexpressions evaluated before it, [rs], still happen. *)
+  Definition mk_diverged (ann : annot Tannot.t) (rs : list t) (r : t) : t :=
+    match rs with
+    | [] => r
+    | _ => mk_block ann (r :: rs)
+    end.
+
   Definition mk_exit (ann : annot Tannot.t) (r : t) :=
-    ({| this := ⊥; exn := exn (fst r); eff := true |}, B.mk_exit ann (snd r)).
+    ({| this := ⊥; eff := true |}, B.mk_exit ann (snd r)).
 
   Definition mk_ite (ann : annot Tannot.t) (ir tr er : t) :=
-    match this (fst ir) with
-    | None => ({| this := ⊥; exn := exn (fst ir); eff := eff (fst ir) |}, snd ir)
-    | Some  _ => (
-        {|
-          this := this (fst tr) ⊔ this (fst er);
-          exn  := exn (fst ir) ⊔ exn (fst tr) ⊔ exn (fst er);
-          eff  := eff (fst ir) || eff (fst tr) || eff (fst er);
-        |},
-        B.mk_ite ann (snd ir) (snd tr) (snd er)
-      )
-    end.
+    ({|
+       this := this (fst tr) ⊔ this (fst er);
+       eff  := eff (fst ir) || eff (fst tr) || eff (fst er);
+     |},
+     B.mk_ite ann (snd ir) (snd tr) (snd er)).
 
   Definition mk_list (ann : annot Tannot.t) (c : list_case) (rs : list t) :=
     let ctor := match c with
@@ -433,22 +462,17 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     in (
       {|
         this := option_map ctor (option_all (List.rev (List.map (fun r => this (fst r)) rs)));
-        exn  := List.fold_left bounded_join (List.map (fun r => exn (fst r)) rs) ⊥;
         eff  := List.fold_left orb (List.map (fun r => eff (fst r)) rs) false
       |},
       B.mk_list ann c (List.map snd rs)
     ).
 
   Definition mk_literal (ann : annot Tannot.t) (l : lit) :=
-    ({| this := Some (L.of_lit l); exn := ⊥; eff := false |}, B.mk_literal ann l).
+    ({| this := Some (L.of_lit l); eff := false |}, B.mk_literal ann l).
 
   Definition build_arm (arm : state * pat Tannot.t * option t * t) : pat Tannot.t * option B.t * B.t :=
     let '(_, pat, guard_opt, body) := arm in
     (pat, option_map snd guard_opt, snd body).
-
-  Definition exn_arm (arm : state * pat Tannot.t * option t * t) : option L.t :=
-    let '(_, _, guard_opt, body) := arm in
-    bounded_join (option_bind guard_opt (fun r => exn (fst r))) (exn (fst body)).
 
   Definition this_arm (arm : state * pat Tannot.t * option t * t) : option L.t :=
     let '(_, _, _, body) := arm in
@@ -460,91 +484,48 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
 
   Definition mk_match (ann : annot Tannot.t)
                       (c : match_case)
-                      (guaranteed_match : bool)
                       (head : t) (arms : list (state * pat Tannot.t * option t * t))
                     : t :=
-    let b := B.mk_match ann c (snd head) (List.map build_arm arms) in
-    match c with
-    | Try =>
-        let p :=
-          if is_none (exn (fst head)) then
-            {| this := this (fst head); exn := ⊥; eff := eff (fst head) |}
-          else
-            {|
-              this := List.fold_left (fun acc arm => bounded_join acc (this_arm arm)) arms (this (fst head));
-              exn  := if guaranteed_match
-                      then List.fold_left (fun acc arm => bounded_join acc (exn_arm arm)) arms ⊥
-                      else List.fold_left (fun acc arm => bounded_join acc (exn_arm arm)) arms (exn (fst head));
-              eff  := List.fold_left (fun acc arm => orb acc (eff_arm arm)) arms (eff (fst head));
-            |}
-        in
-        (p, b)
-    | Match | Letbind | Internal_plet => (
-        {|
-          this := List.fold_left (fun acc arm => bounded_join acc (this_arm arm)) arms ⊥;
-          exn  := List.fold_left (fun acc arm => bounded_join acc (exn_arm arm)) arms (exn (fst head));
-          eff  := List.fold_left (fun acc arm => orb acc (eff_arm arm)) arms (eff (fst head));
-        |},
-        b
-      )
-    end.
+    ({|
+       this := List.fold_left (fun acc arm => bounded_join acc (this_arm arm)) arms ⊥;
+       eff  := List.fold_left (fun acc arm => orb acc (eff_arm arm)) arms (eff (fst head));
+     |},
+     B.mk_match ann c (snd head) (List.map build_arm arms)).
 
   Definition mk_pair (ann : annot Tannot.t) (c : pair_case) (x : t) (y : t) :=
     let b := B.mk_pair ann c (snd x) (snd y) in
     match c with
-    | Assert => ({| this := Some (L.mk_unit ()); exn := exn (fst x) ⊔ exn (fst y); eff := true |}, b)
-    | Vector_append => ({| this := ⊥; exn := ⊥; eff := false |}, b)
+    | Assert => ({| this := Some (L.mk_unit ()); eff := true |}, b)
+    | Vector_append =>
+        (* The value isn't tracked, but it does have one *)
+        ({| this := Some L.top; eff := eff (fst x) || eff (fst y) |}, b)
     | Cons =>
-        (* [hd :: tl] — when both [hd]'s value and [tl]'s value (which must
-           be a [V_list]) are known, produce the concrete [V_list]; otherwise
-           lose the value information rather than yielding a spurious one. *)
         let this' :=
           match this (fst x), this (fst y) with
           | Some h, Some t => Some (L.cons h t)
           | _, _ => ⊥
           end
         in
-        ({| this := this'; exn := ⊥; eff := false |}, b)
+        ({| this := this'; eff := eff (fst x) || eff (fst y) |}, b)
     end.
 
   Definition mk_ref (ann : annot Tannot.t) (id : Ast.id) :=
-    ({| this := Some (L.mk_ref (Aux.unwrap id)); exn := ⊥; eff := false |}, B.mk_ref ann id).
+    ({| this := Some (L.mk_ref (Aux.unwrap id)); eff := false |}, B.mk_ref ann id).
 
   Definition mk_return (ann : annot Tannot.t) (r : t) :=
-    ({| this := ⊥; exn := exn (fst r); eff := true |}, B.mk_return ann (snd r)).
+    ({| this := ⊥; eff := true |}, B.mk_return ann (snd r)).
 
-  (* Join a value returned early from an inlined body into the accumulator
-     carried on the enclosing [Z_inline] node. *)
-  Definition join_returns (acc : option t) (ret : t) : t :=
-    match acc with
-    | None => ret
-    | Some a =>
-        ({| this := this (fst a) ⊔ this (fst ret);
-            exn  := exn (fst a) ⊔ exn (fst ret);
-            eff  := eff (fst a) || eff (fst ret) |}, snd ret)
-    end.
-
-  (* [acc] is the join of every value the inlined body [return]ed early, and [r]
-     is the value it fell through with. The inlined expression's value is the
-     join of the two, so a body all of whose paths return early still yields the
-     joined return value rather than [⊥]. *)
-  Definition mk_inline (ann : annot Tannot.t) (acc : option t) (r : t) :=
-    let this' := match acc with None => this (fst r) | Some a => this (fst a) ⊔ this (fst r) end in
-    ({| this := this'; exn := exn (fst r); eff := false |}, B.mk_inline ann (snd r)).
+  Definition mk_inline (ann : annot Tannot.t) (r : t) :=
+    ({| this := this (fst r); eff := false |}, B.mk_inline ann (snd r)).
 
   Definition mk_single (ann : annot Tannot.t) (c : single_case) (r : t) :=
     let b := B.mk_single ann c (snd r) in
     match c with
     | Field fld =>
-        match this (fst r) with
-        | Some rec =>
-            ({| this := Some (L.lookup_field rec (Aux.unwrap fld)); exn := exn (fst r); eff := eff (fst r) |}, b)
-        | ⊥ =>
-            ({| this := ⊥; exn := exn (fst r); eff := eff (fst r) |}, b)
-        end
+        ({| this := option_map (fun rec => L.lookup_field rec (Aux.unwrap fld)) (this (fst r)); eff := eff (fst r) |}, b)
     | Internal_assume _ => (fst r, b)
     | Internal_return => (fst r, b)
-    | Throw => ({| this := ⊥; exn := bounded_join (this (fst r)) (exn (fst r)); eff := false |}, b)
+    | Throw => ({| this := ⊥; eff := true |}, b)
     | Typ _ => (fst r, b)
     end.
 
@@ -554,7 +535,6 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
   Definition mk_assign (ann : annot Tannot.t) (zl : zlexp Tannot.t) (rs : list t) (exp : t) := (
       {|
         this := Some (L.mk_unit ());
-        exn := List.fold_left bounded_join (List.map (fun r => exn (fst r)) rs) (exn (fst exp));
         eff := true
       |},
       B.mk_assign ann zl (List.map snd rs) (snd exp)
@@ -579,30 +559,26 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         rs (Some [])).
 
   (** Build a record abstract value out of the (reverse) list of evaluated
-      (field, residual) pairs. We join the [exn] and [eff] flags across the
-      fields, and collapse [this] into a single record value only when every
-      field has a known [this] value (otherwise we propagate [None]). *)
+      (field, residual) pairs. *)
   Definition mk_struct (ann : annot Tannot.t) (sn : struct_name) (rs : list (id * t)) : t :=
     ({|
        this := option_map L.mk_record (known_fields rs);
-       exn := List.fold_left bounded_join (List.map (fun kv => exn (fst (snd kv))) rs) ⊥;
        eff := List.fold_left orb (List.map (fun kv => eff (fst (snd kv))) rs) false;
      |},
      B.mk_struct ann sn (List.map (fun kv => let '(k, v) := kv in (k, snd v)) rs)).
 
   (** Build a record update from a base value and a list of field
-      (re)assignments. If every field has a known [this] and the base is
-      also a known record, we replace each new (or updated) field in the
-      base. Otherwise we conservatively return [None]. *)
+      (re)assignments. We replace each new (or updated) field in the base if
+      it is a known record, and otherwise the result is unknown. *)
   Definition mk_struct_update (ann : annot Tannot.t) (sn : struct_name) (base : t) (rs : list (id * t)) : t :=
     let updated :=
       match this (fst base), known_fields rs with
-      | Some b, Some fs => L.update_record b fs
+      | Some b, Some fs =>
+          match L.update_record b fs with Some v => Some v | None => Some L.top end
       | _, _ => None
       end in
     ({|
        this := updated;
-       exn := List.fold_left bounded_join (List.map (fun kv => exn (fst (snd kv))) rs) (exn (fst base));
        eff := List.fold_left orb (List.map (fun kv => eff (fst (snd kv))) rs) (eff (fst base));
      |},
      B.mk_struct_update ann sn (snd base) (List.map (fun kv => let '(k, v) := kv in (k, snd v)) rs)).
@@ -611,60 +587,135 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     {| local_lets := [IdMap.empty L.t];
        local_vars := [IdMap.empty L.t];
        toplevel_lets := IdMap.empty L.t;
-       registers := IdMap.empty L.t |}.
+       registers := IdMap.empty L.t;
+       (* A [return] at the top level gives the value of the expression *)
+       returns := [None];
+       handlers := [] |}.
 
-  Definition join (σ₁ σ₂ : state) : state := {|
-      local_lets := zip_with (IdMap.map2 bounded_join) (local_lets σ₁) (local_lets σ₂);
-      local_vars := zip_with (IdMap.map2 bounded_join) (local_vars σ₁) (local_vars σ₂);
-      (* Never written during evaluation, so both sides are identical. *)
-      toplevel_lets := toplevel_lets σ₁;
-      registers := IdMap.map2 bounded_join (registers σ₁) (registers σ₂)
-    |}.
+  Definition join_frames : list (IdMap.t L.t) → list (IdMap.t L.t) → list (IdMap.t L.t) :=
+    zip_with (IdMap.map2 bounded_join).
 
-  Definition from_semilattice (v : L.t) : value := {| this := Some v; exn := ⊥; eff := false |}.
+  Definition join_escape (e₁ e₂ : escape) : escape :=
+    {| esc_value := L.join (esc_value e₁) (esc_value e₂);
+       esc_vars := join_frames (esc_vars e₁) (esc_vars e₂);
+       esc_registers := IdMap.map2 bounded_join (esc_registers e₁) (esc_registers e₂) |}.
 
-  Definition pattern_match (l : Ast.l) (c : match_case) (pat : pat Tannot.t) (head_exp : t)
-                         : Ast.loc + PatternMatch.match_result L.t :=
-    let h := match c with
-      | Try => exn (fst head_exp)
-      | _ => this (fst head_exp)
+  Definition join_handler (h₁ h₂ : handler) : handler :=
+    {| hd_lets := hd_lets h₁;
+       hd_thrown := option_join join_escape (hd_thrown h₁) (hd_thrown h₂) |}.
+
+  Definition set_escapes (rets : list (option escape)) (hds : list handler) (σ : state) : state :=
+    {| local_lets := local_lets σ;
+       local_vars := local_vars σ;
+       toplevel_lets := toplevel_lets σ;
+       registers := registers σ;
+       returns := rets;
+       handlers := hds |}.
+
+  (** Join the states at the end of two branches. Each is paired with whether
+      the branch is live. No execution reaches the end of a branch that
+      diverged, so only what escaped from it is kept. *)
+  Definition join (b₁ b₂ : state * bool) : state * bool :=
+    let '(σ₁, live₁) := b₁ in
+    let '(σ₂, live₂) := b₂ in
+    let σ :=
+      match live₁, live₂ with
+      | true, true =>
+          {| local_lets := join_frames (local_lets σ₁) (local_lets σ₂);
+             local_vars := join_frames (local_vars σ₁) (local_vars σ₂);
+             (* Never written during evaluation, so both sides are identical. *)
+             toplevel_lets := toplevel_lets σ₁;
+             registers := IdMap.map2 bounded_join (registers σ₁) (registers σ₂);
+             returns := returns σ₁;
+             handlers := handlers σ₁ |}
+      | false, true => σ₂
+      | _, false => σ₁
       end
     in
-    match h with
-    | ⊥ =>
-        match c with
-        (* For [try { e } catch { ... }], an absent exception value means
-           the body completed normally — no catch arm fires. Report
-           [Unmatched] so the match loop falls through cleanly to the
-           head's value via [mk_match]'s [is_none (exn _)] branch. *)
-        | Try => inr PatternMatch.Unmatched
-        | _ => inl l
-        end
+    (set_escapes
+       (zip_with (option_join join_escape) (returns σ₁) (returns σ₂))
+       (zip_with join_handler (handlers σ₁) (handlers σ₂))
+       σ,
+     live₁ || live₂).
+
+  Definition live (σ : state) (v : value) : state * bool := (σ, negb (diverged v)).
+
+  Definition dead (σ : state) : state * bool := (σ, false).
+
+  (** Record that every running execution returns [v] from the current
+      function. *)
+  Definition record_return (v : value) (σ : state) : state :=
+    match this v, returns σ with
+    | Some x, r :: rs =>
+        let e := {| esc_value := x; esc_vars := local_vars σ; esc_registers := registers σ |} in
+        set_escapes (option_join join_escape r (Some e) :: rs) (handlers σ) σ
+    | _, _ => σ
+    end.
+
+  (** Record that every running execution throws [v] to the innermost handler.
+      The variables of any functions called since the handler was installed go
+      out of scope. An exception with no handler ends the program. *)
+  Definition record_throw (v : value) (σ : state) : state :=
+    match this v, handlers σ with
+    | Some x, h :: hs =>
+        let depth := (length (local_vars σ) - length (hd_lets h))%nat in
+        let e := {| esc_value := x; esc_vars := List.skipn depth (local_vars σ); esc_registers := registers σ |} in
+        let h' := {| hd_lets := hd_lets h; hd_thrown := option_join join_escape (hd_thrown h) (Some e) |} in
+        set_escapes (returns σ) (h' :: hs) σ
+    | _, _ => σ
+    end.
+
+  Definition enter_try (σ : state) : state :=
+    set_escapes (returns σ) ({| hd_lets := local_lets σ; hd_thrown := None |} :: handlers σ) σ.
+
+  (** Remove the innermost handler, giving the state for when the body of the
+      [try] completed, together with the exception and state to run the
+      handlers with if anything was thrown. *)
+  Definition leave_try (σ : state) : state * option (L.t * state) :=
+    match handlers σ with
+    | [] => (σ, None)
+    | h :: hs =>
+        (set_escapes (returns σ) hs σ,
+         option_map
+           (fun e =>
+              (esc_value e,
+               {| local_lets := hd_lets h;
+                  local_vars := esc_vars e;
+                  toplevel_lets := toplevel_lets σ;
+                  registers := esc_registers e;
+                  returns := returns σ;
+                  handlers := hs |}))
+           (hd_thrown h))
+    end.
+
+  Definition from_semilattice (v : L.t) : value := {| this := Some v; eff := false |}.
+
+  Definition pattern_match (l : Ast.l) (pat : pat Tannot.t) (head_exp : t)
+                         : Ast.loc + PatternMatch.match_result L.t :=
+    match this (fst head_exp) with
+    | ⊥ => inl l
     | Some v => inr (Matching.pattern_match pat v)
     end.
 
-  (** Joining states leaving a match. We at least need to preserve the
-      pre-match state so variables introduced before the match survive into
-      the residual evaluation. For the per-arm states we take the lattice
-      join across all arms (and the fall-through, if any). *)
-  Definition end_match (_ : match_case) (fallthrough : option state) (arms : list state) : state :=
-    let arms := match fallthrough with None => arms | Some σ => σ :: arms end in
-    match arms with
-    | [] => empty
-    | σ :: rest => List.fold_left join rest σ
-    end.
+  (** The state after a match: the join of the states at the end of each arm.
+      [σ] is the state for executions which none of the arms matched. For a
+      [try] these throw the exception again, and otherwise it is an error for
+      there to be any, so nothing continues from [σ] itself. *)
+  Definition end_match (σ : state) (arms : list (state * pat Tannot.t * option t * t)) : state :=
+    fst (List.fold_left (fun acc '(σ, _, _, body) => join acc (live σ (fst body))) arms (dead σ)).
 
-  (** Push fresh binding and mutable frames when entering a function body, so
-      the callee's variables shadow (rather than clobber) any caller
-      variables with the same names. *)
+  (** Enter a function body. The callee gets fresh binding and mutable frames,
+      so its variables shadow (rather than clobber) any caller variables with
+      the same names, and somewhere to record its returns. *)
   Definition push_scope (σ : state) : state :=
     {| local_lets := IdMap.empty L.t :: local_lets σ;
        local_vars := IdMap.empty L.t :: local_vars σ;
        toplevel_lets := toplevel_lets σ;
-       registers := registers σ |}.
+       registers := registers σ;
+       returns := None :: returns σ;
+       handlers := handlers σ |}.
 
-  (** Pop the callee's frames when leaving a function body, discarding its
-      variables. The bottom frames are never popped, so an unbalanced pop is
+  (** Pop the callee's frames, discarding its variables. The bottom frames are never popped, so an unbalanced pop is
       a no-op rather than leaving future writes with no frame to land in. *)
   Definition pop_scope (σ : state) : state :=
     match local_lets σ, local_vars σ with
@@ -672,8 +723,32 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         {| local_lets := lets';
            local_vars := vars';
            toplevel_lets := toplevel_lets σ;
-           registers := registers σ |}
+           registers := registers σ;
+           returns := returns σ;
+           handlers := handlers σ |}
     | _, _ => σ
+    end.
+
+  (** Leave a function whose body has been evaluated to [v], joining in the
+      executions which returned early. *)
+  Definition leave_function (σ : state) (v : value) : state * value :=
+    match returns σ with
+    | [] => (σ, v)
+    | r :: rs =>
+        let σ := pop_scope (set_escapes rs (handlers σ) σ) in
+        match r with
+        | None => (σ, v)
+        | Some e =>
+            (* The callee can't have changed the variables of its caller *)
+            let σ_ret := {| local_lets := local_lets σ;
+                            local_vars := local_vars σ;
+                            toplevel_lets := toplevel_lets σ;
+                            registers := esc_registers e;
+                            returns := returns σ;
+                            handlers := handlers σ |} in
+            (fst (join (live σ v) (σ_ret, true)),
+             {| this := this v ⊔ Some (esc_value e); eff := eff v |})
+        end
     end.
 
   Definition lookup_local_let (σ : state) (id : Ast.id) : option L.t :=
@@ -718,7 +793,9 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         (shadow, {| local_lets := top' :: rest;
                     local_vars := local_vars σ;
                     toplevel_lets := toplevel_lets σ;
-                    registers := registers σ |})
+                    registers := registers σ;
+                    returns := returns σ;
+                    handlers := handlers σ |})
     end.
 
   (** Restore the variables shadowed by a match arm's pattern bindings as
@@ -735,7 +812,9 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         {| local_lets := top' :: rest;
            local_vars := local_vars σ;
            toplevel_lets := toplevel_lets σ;
-           registers := registers σ |}
+           registers := registers σ;
+           returns := returns σ;
+           handlers := handlers σ |}
     end.
 
   (** Lookup an identifier in [σ], otherwise return [⊤]. *)
@@ -745,24 +824,27 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | inr v => v
     end.
 
+  Definition set_registers (regs : IdMap.t L.t) (σ : state) : state :=
+    {| local_lets := local_lets σ;
+       local_vars := local_vars σ;
+       toplevel_lets := toplevel_lets σ;
+       registers := regs;
+       returns := returns σ;
+       handlers := handlers σ |}.
+
   Definition assign_id (id : Ast.id) (new_v : L.t) (σ : state) : state :=
     match local_vars σ with
-    | [] =>
-          {| local_lets := local_lets σ;
-             local_vars := [];
-             toplevel_lets := toplevel_lets σ;
-             registers := IdMap.add id new_v (registers σ) |}
+    | [] => set_registers (IdMap.add id new_v (registers σ)) σ
     | top :: stack =>
         if IdMap.mem id (registers σ) then
-          {| local_lets := local_lets σ;
-             local_vars := local_vars σ;
-             toplevel_lets := toplevel_lets σ;
-             registers := IdMap.add id new_v (registers σ) |}
+          set_registers (IdMap.add id new_v (registers σ)) σ
         else
           {| local_lets := local_lets σ;
              local_vars := IdMap.add id new_v top :: stack;
              toplevel_lets := toplevel_lets σ;
-             registers := registers σ |}
+             registers := registers σ;
+             returns := returns σ;
+             handlers := handlers σ |}
     end.
 
   (** The abstract value each evaluated sub-expression contributed, in
@@ -773,14 +855,14 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
 
   (** Write a single (place, value) update into [σ]: resolve the place's
       root variable, rebuild the root's value with the sub-value at the
-      place replaced, and store it back. Places with no known root (a deref
-      of an unknown ref) leave [σ] unchanged — the residual still records
-      the write. *)
+      place replaced, and store it back. A place with no known root is a
+      dereference of an unknown register reference, which could have written
+      to any register. *)
   Definition assign_place (σ : state) (pv : place L.t * L.t) : state :=
     let '(p, x) := pv in
     match L.place_root p with
     | Some id => assign_id id (L.update_place p x (state_lookup σ id)) σ
-    | None => σ
+    | None => set_registers (IdMap.map (fun _ => L.top) (registers σ)) σ
     end.
 
   (** Handle [var x = e; ...], [x = e], [x.f = e] (incl. nested), [*p = e]
@@ -789,9 +871,8 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
       concatenation targets [(a @ b) = e]. The l-expression is collapsed
       into a [destructure] tree of places, the right-hand side value is
       split across those places by the domain, and each resulting (place,
-      value) pair is written back. Whenever something can't be pinned down
-      we leave [σ] unchanged — the residual still records the write, but
-      downstream reads of the same name will see the previous value. *)
+      value) pair is written back. Whatever can't be pinned down becomes
+      unknown. *)
   Definition assign (zl : zlexp Tannot.t) (rs : list t) (exp : t) (σ : state) : state :=
     let v := match this (fst exp) with Some v => v | None => L.top end in
     match Destructure.zlexp_to_destructure (subexp_values rs) zl with
@@ -832,7 +913,7 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | E_lit lit => pure (ctx, σ, inr (R.mk_literal annot lit))
     | E_if i t e => wrap (Z_if_cond ctx t e) i
     | E_match head arms => wrap (Z_match_head ctx Match [] (Some (List.map unwrap_arm arms))) head
-    | E_try head arms => wrap (Z_match_head ctx Try [] (Some (List.map unwrap_arm arms))) head
+    | E_try head arms => pure (Z_aux (Z_try ctx (List.map unwrap_arm arms)) annot, R.enter_try σ, inl head)
     | E_let pat exp body => wrap (Z_match_head ctx Letbind [] (Some [(pat, None, body)])) exp
     | E_internal_plet pat exp body => wrap (Z_match_head ctx Internal_plet [] (Some [(pat, None, body)])) exp
     | E_app f xs =>
@@ -844,7 +925,7 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
             | Return_value r => pure (ctx, σ, inr (r, B.mk_app annot f []))
             | Return_inlined arms =>
                 pure (
-                  Z_aux (Z_match_head (Z_aux (Z_inline ctx None) annot) Match [] (Some arms)) annot,
+                  Z_aux (Z_match_head (Z_aux (Z_inline ctx) annot) Match [] (Some arms)) annot,
                   R.push_scope σ, inr (R.from_semilattice (L.mk_unit ()),
                   B.mk_literal annot (L_aux L_unit (fst annot)))
                 )
@@ -917,65 +998,37 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | E_sizeof _ | E_constraint _ | E_internal_value _ => Monad.Runtime_type_error (fst annot)
     end.
 
-  (* When a [return] fires inside an inlined function body its value must be
-     joined into the accumulator carried by the nearest enclosing [Z_inline]
-     marker, rather than escaping the whole computation (as it would for a real
-     call handled via [Early_return]). This walks up the zipper, rebuilding the
-     intervening spine, and joins [ret] into that accumulator. It returns [None]
-     when there is no enclosing [Z_inline] — i.e. we are not inside an inlined
-     body — so the caller can fall back to the [Early_return] mechanism. *)
-  Fixpoint join_inline_return (ret : R.t) (ctx : t) : option t :=
-    match ctx with
-    | Z_top => None
-    | Z_aux aux annot =>
-      match aux with
-      | Z_inline parent acc =>
-          Some (Z_aux (Z_inline parent (Some (R.join_returns acc ret))) annot)
-      | Z_single parent c =>
-          option_map (fun p => Z_aux (Z_single p c) annot) (join_inline_return ret parent)
-      | Z_return parent =>
-          option_map (fun p => Z_aux (Z_return p) annot) (join_inline_return ret parent)
-      | Z_exit parent =>
-          option_map (fun p => Z_aux (Z_exit p) annot) (join_inline_return ret parent)
-      | Z_pair_1 parent c e =>
-          option_map (fun p => Z_aux (Z_pair_1 p c e) annot) (join_inline_return ret parent)
-      | Z_pair_2 parent c r =>
-          option_map (fun p => Z_aux (Z_pair_2 p c r) annot) (join_inline_return ret parent)
-      | Z_list parent c rs es =>
-          option_map (fun p => Z_aux (Z_list p c rs es) annot) (join_inline_return ret parent)
-      | Z_app parent f rs es =>
-          option_map (fun p => Z_aux (Z_app p f rs es) annot) (join_inline_return ret parent)
-      | Z_block parent rs es =>
-          option_map (fun p => Z_aux (Z_block p rs es) annot) (join_inline_return ret parent)
-      | Z_if_cond parent thn els =>
-          option_map (fun p => Z_aux (Z_if_cond p thn els) annot) (join_inline_return ret parent)
-      | Z_if_then parent sr els =>
-          option_map (fun p => Z_aux (Z_if_then p sr els) annot) (join_inline_return ret parent)
-      | Z_if_else parent thn sr =>
-          option_map (fun p => Z_aux (Z_if_else p thn sr) annot) (join_inline_return ret parent)
-      | Z_match_head parent mc ev un =>
-          option_map (fun p => Z_aux (Z_match_head p mc ev un) annot) (join_inline_return ret parent)
-      | Z_match_arms_guard parent mc bnd sr ev pt gm bd un =>
-          option_map (fun p => Z_aux (Z_match_arms_guard p mc bnd sr ev pt gm bd un) annot) (join_inline_return ret parent)
-      | Z_match_arms_body parent mc bnd sr ev pt gd un =>
-          option_map (fun p => Z_aux (Z_match_arms_body p mc bnd sr ev pt gd un) annot) (join_inline_return ret parent)
-      | Z_assign_left parent l rs es e =>
-          option_map (fun p => Z_aux (Z_assign_left p l rs es e) annot) (join_inline_return ret parent)
-      | Z_assign_right parent l rs =>
-          option_map (fun p => Z_aux (Z_assign_right p l rs) annot) (join_inline_return ret parent)
-      | Z_var_left parent l rs es e1 e2 =>
-          option_map (fun p => Z_aux (Z_var_left p l rs es e1 e2) annot) (join_inline_return ret parent)
-      | Z_var_right parent l rs e =>
-          option_map (fun p => Z_aux (Z_var_right p l rs e) annot) (join_inline_return ret parent)
-      | Z_var_body parent l rs r =>
-          option_map (fun p => Z_aux (Z_var_body p l rs r) annot) (join_inline_return ret parent)
-      | Z_struct parent sn rs f fes =>
-          option_map (fun p => Z_aux (Z_struct p sn rs f fes) annot) (join_inline_return ret parent)
-      | Z_struct_update_base parent sn fes =>
-          option_map (fun p => Z_aux (Z_struct_update_base p sn fes) annot) (join_inline_return ret parent)
-      | Z_struct_update parent sn r rs f fes =>
-          option_map (fun p => Z_aux (Z_struct_update p sn r rs f fes) annot) (join_inline_return ret parent)
-      end
+  (** The enclosing context, and the already evaluated subexpressions (most
+      recent first), for the contexts where nothing more happens once the
+      focus has diverged. [None] for those which can contain other branches, or
+      are the boundary of a function or [try]. *)
+  Definition abandon (aux : zexp_aux (IdMap.t (option L.t)) R.t R.state Tannot.t) : option (t * list R.t) :=
+    match aux with
+    | Z_single parent _
+    | Z_return parent
+    | Z_exit parent
+    | Z_pair_1 parent _ _
+    | Z_if_cond parent _ _
+    | Z_match_head parent _ _ _
+    | Z_struct_update_base parent _ _ => Some (parent, [])
+    | Z_pair_2 parent _ r => Some (parent, [r])
+    | Z_list parent _ rs _
+    | Z_app parent _ rs _
+    | Z_block parent rs _
+    | Z_assign_left parent _ rs _ _
+    | Z_var_left parent _ rs _ _ _ => Some (parent, rs)
+    | Z_assign_right parent _ rs
+    | Z_var_right parent _ rs _ => Some (parent, List.rev rs)
+    | Z_struct parent _ rs _ _ => Some (parent, List.map snd rs)
+    | Z_struct_update parent _ base rs _ _ => Some (parent, List.map snd rs ++ [base])
+    | Z_inline _
+    | Z_try _ _
+    | Z_try_handlers _ _
+    | Z_if_then _ _ _
+    | Z_if_else _ _ _
+    | Z_match_arms_guard _ _ _ _ _ _ _ _ _
+    | Z_match_arms_body _ _ _ _ _ _ _ _
+    | Z_var_body _ _ _ _ => None
     end.
 
   Definition next (aux : zexp_aux (IdMap.t (option L.t)) R.t R.state Tannot.t)
@@ -994,26 +1047,37 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | Z_if_then parent (σ_i, i) e =>
         pure (Z_aux (Z_if_else parent i (σ, focus)) annot, σ_i, inl e)
     | Z_if_else parent i (σ_t, t) =>
-        pure (parent, R.join σ_t σ, inr (R.mk_ite annot i t focus))
+        pure (parent, fst (R.join (R.live σ_t (fst t)) (R.live σ (fst focus))), inr (R.mk_ite annot i t focus))
 
     | Z_single parent γ =>
-        pure (parent, σ, inr (R.mk_single annot γ focus))
+        let σ' := match γ with Throw => R.record_throw (fst focus) σ | _ => σ end in
+        pure (parent, σ', inr (R.mk_single annot γ focus))
 
     | Z_return parent =>
-        (* If we are inside an inlined function body, join the returned value
-           into the enclosing [Z_inline] and continue evaluating (so returns in
-           other speculative branches are also accounted for). *)
-        match join_inline_return focus parent with
-        | Some parent' => pure (parent', σ, inr (R.mk_return annot focus))
-        | None =>
-            Monad.Early_return (fst focus)
+        pure (parent, R.record_return (fst focus) σ, inr (R.mk_return annot focus))
+
+    | Z_inline parent =>
+        let '(σ', v) := R.leave_function σ (fst focus) in
+        pure (parent, σ', inr (R.mk_inline annot (v, snd focus)))
+
+    | Z_try parent arms =>
+        let '(σ', thrown) := R.leave_try σ in
+        match thrown with
+        | None => pure (parent, σ', inr focus)
+        | Some (v, σ_h) =>
+            pure (Z_aux (Z_match_head (Z_aux (Z_try_handlers parent (σ', focus)) annot) Try [] (Some arms)) annot,
+                  σ_h,
+                  inr ({| R.this := Some v; R.eff := R.eff (fst focus) |}, snd focus))
         end
 
-    | Z_inline parent acc =>
-        pure (parent, R.pop_scope σ, inr (R.mk_inline annot acc focus))
+    | Z_try_handlers parent (σ_b, body) =>
+        pure (parent,
+              fst (R.join (R.live σ_b (fst body)) (R.live σ (fst focus))),
+              inr ({| R.this := R.bounded_join (R.this (fst body)) (R.this (fst focus));
+                      R.eff := orb (R.eff (fst body)) (R.eff (fst focus)) |}, snd focus))
 
     | Z_exit parent =>
-        Monad.Exit (fst focus)
+        pure (parent, σ, inr (R.mk_exit annot focus))
 
     | Z_pair_1 parent γ y =>
         pure (Z_aux (Z_pair_2 parent γ focus) annot, σ, inl y)
@@ -1027,18 +1091,10 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         end
 
     | Z_block parent evaluated unevaluated =>
-        (* If [focus] has [this = ⊥] we've just evaluated a statement that
-           diverges on every path — a [throw e], an early [return] (in an
-           inlined body), or an [exit] — so the rest of the block is
-           unreachable. Stop here and surface [focus] as the block's value; an
-           enclosing [try]/[Z_match_head Try _ _ _] will pick up any [exn], and
-           an enclosing [Z_inline] will already hold the returned value. *)
         match unevaluated with
         | []      => pure (parent, σ, inr (R.mk_block annot (focus :: evaluated)))
         | u :: us =>
-            if is_none (R.this (fst focus)) then
-              pure (parent, σ, inr focus)
-            else if R.is_unit (fst focus) then
+            if R.is_unit (fst focus) then
               pure (Z_aux (Z_block parent evaluated us) annot, σ, inl u)
             else
               pure (Z_aux (Z_block parent (focus :: evaluated) us) annot, σ, inl u)
@@ -1080,9 +1136,9 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
             | Return_inlined arms =>
                 match evaluated with
                 | [] =>
-                    pure (Z_aux (Z_match_head (Z_aux (Z_inline parent None) annot) Match [] (Some arms)) annot, R.push_scope σ, inr focus)
+                    pure (Z_aux (Z_match_head (Z_aux (Z_inline parent) annot) Match [] (Some arms)) annot, R.push_scope σ, inr focus)
                 | _ =>
-                    pure (Z_aux (Z_match_head (Z_aux (Z_inline parent None) annot) Match [] (Some arms)) annot, R.push_scope σ, inr (R.mk_list annot Tuple (focus :: evaluated)))
+                    pure (Z_aux (Z_match_head (Z_aux (Z_inline parent) annot) Match [] (Some arms)) annot, R.push_scope σ, inr (R.mk_list annot Tuple (focus :: evaluated)))
                 end
             end
         | _, _, u :: us => pure (Z_aux (Z_app parent f (focus :: evaluated) us) annot, σ, inl u)
@@ -1091,12 +1147,14 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | Z_match_head parent γ evaluated unevaluated =>
         match unevaluated with
         (* This None if we know for sure that one of the arms must have matched. *)
-        | None    => pure (parent, R.end_match γ None     (List.map (fun '(σ, _, _, _) => σ) evaluated), inr (R.mk_match annot γ true focus evaluated))
+        | None    => pure (parent, R.end_match σ evaluated, inr (R.mk_match annot γ focus evaluated))
         (* We've evaluated all the arms, but it's possible we've fallen off the end of the match. *)
-        | Some [] => pure (parent, R.end_match γ (Some σ) (List.map (fun '(σ, _, _, _) => σ) evaluated), inr (R.mk_match annot γ false focus evaluated))
+        | Some [] =>
+            let σ' := match γ with Try => R.record_throw (fst focus) σ | _ => σ end in
+            pure (parent, R.end_match σ' evaluated, inr (R.mk_match annot γ focus evaluated))
         (* Start evaluating the next possible arm, by binding it's pattern. *)
         | Some ((pat, guard, body) :: arms) =>
-            mr ← Monad.lift_sum (R.pattern_match (fst annot) γ pat focus);
+            mr ← Monad.lift_sum (R.pattern_match (fst annot) pat focus);
             match mr with
             | PatternMatch.Unmatched =>
                 pure (Z_aux (Z_match_head parent γ evaluated (Some arms)) annot, σ, inr focus)
@@ -1124,12 +1182,11 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
             end
         end
     | Z_match_arms_guard parent γ shadow (σ_h, h) evaluated pat guaranteed_match body unevaluated =>
-        if andb (is_none (R.this (fst focus))) (negb (is_none (R.exn (fst focus)))) then
-          (* The guard threw an exception. Its body never runs, and the
-             remaining arms aren't tried either — the exception escapes the
-             enclosing [try]/[match] to be handled (or not) further up. We
-             are leaving the arm, so restore the bindings it shadowed. *)
-          pure (parent, R.restore_arm shadow σ, inr focus)
+        if R.diverged (fst focus) then
+          (* The guard never produces a value, so the arm behaves as if the
+             guard were its body. *)
+          let unevaluated' := if guaranteed_match then None else unevaluated in
+          pure (Z_aux (Z_match_head parent γ ((R.restore_arm shadow σ, pat, None, focus) :: evaluated) unevaluated') annot, σ_h, inr h)
         else if R.is_true (fst focus) then
           (* If the pattern before the guard was a guaranteed match, and the guard is always true, we can
              discard the rest of the unevaluated arms. *)
@@ -1198,7 +1255,11 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | inr v  =>
         match ctx with
         | Z_top => pure (Z_top, σ, inr v)
-        | Z_aux aux annot => next aux annot σ v
+        | Z_aux aux annot =>
+            match (if R.diverged (fst v) then abandon aux else None) with
+            | Some (parent, evaluated) => pure (parent, σ, inr (R.mk_diverged annot evaluated v))
+            | None => next aux annot σ v
+            end
         end
     end.
 End Make.

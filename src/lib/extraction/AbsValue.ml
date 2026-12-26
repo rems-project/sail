@@ -758,6 +758,14 @@ module Dom =
        | _ -> V_top)
     | _ -> V_top
 
+  (** val forget_bits : Dbv.t -> value **)
+
+  let forget_bits bv =
+    match DZ.concrete (T.bits_length bv) with
+    | Some n ->
+      V_bitvector (N.iter (Z.to_N n) (Dbv.append Dbv.unknown_bit) Dbv.zwbv)
+    | None -> V_top
+
   (** val get_vector_elem : value -> Big_int_Z.big_int -> value **)
 
   let get_vector_elem xs i =
@@ -786,9 +794,23 @@ module Dom =
       else V_top
     | _ -> V_top
 
+  (** val set_unknown_elem : value -> value -> value **)
+
+  let set_unknown_elem xs x =
+    match xs with
+    | V_bitvector bv -> forget_bits bv
+    | V_vector vs -> V_vector (map (fun v -> join v x) vs)
+    | _ -> V_top
+
   module Matching =
    functor (Tannot:S) ->
    struct
+    (** val maybe : value match_result -> value match_result **)
+
+    let maybe r = match r with
+    | Matched b -> MaybeMatched b
+    | _ -> r
+
     (** val match_bitvector_lit : bit list -> Dbv.t -> value match_result **)
 
     let match_bitvector_lit lit_bs bv =
@@ -804,16 +826,20 @@ module Dom =
     let pattern_match_literal l v =
       let L_aux (aux, _) = l in
       (match aux with
-       | L_unit -> (match v with
-                    | V_unit -> simple_match
-                    | _ -> Unmatched)
+       | L_unit ->
+         (match v with
+          | V_unit -> simple_match
+          | V_top -> MaybeMatched empty_bindings
+          | _ -> Unmatched)
        | L_true ->
          (match v with
           | V_bool b -> if b then simple_match else Unmatched
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_false ->
          (match v with
           | V_bool b -> if b then Unmatched else simple_match
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_num n ->
          (match v with
@@ -823,28 +849,37 @@ module Dom =
                  then simple_match
                  else MaybeMatched empty_bindings
             else Unmatched
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_hex s ->
          (match v with
           | V_bitvector vs -> match_bitvector_lit (of_hex_lit s) vs
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_bin s ->
          (match v with
           | V_bitvector vs -> match_bitvector_lit (of_bin_lit s) vs
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_string s1 ->
          (match v with
           | V_string s2 -> simple_match_when ((=) s1 s2)
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched)
        | L_real r1 ->
          (match v with
           | V_real r2 -> simple_match_when (coq_Qeq_bool r1 r2.this)
+          | V_top -> MaybeMatched empty_bindings
           | _ -> Unmatched))
 
     (** val pattern_match : Tannot.t pat -> value -> value match_result **)
 
     let rec pattern_match p v =
       let P_aux (aux, _) = p in
+      let match_unknown = fun ps ->
+        fold_left (fun acc p0 ->
+          merge_match_result acc (pattern_match p0 V_top)) ps simple_match
+      in
       (match aux with
        | P_lit lit0 -> pattern_match_literal lit0 v
        | P_as (p', id0) -> add_match id0 (Complete v) (pattern_match p' v)
@@ -902,7 +937,7 @@ module Dom =
                           | _ -> inner)
                else Unmatched
              | None -> Unmatched)
-          | V_top -> simple_match
+          | V_top -> maybe (match_unknown ps)
           | _ -> Unmatched)
        | P_vector ps ->
          (match v with
@@ -932,7 +967,7 @@ module Dom =
                           rest)))
                      ps (simple_match, vs))
             else Unmatched
-          | V_top -> simple_match
+          | V_top -> match_unknown ps
           | _ -> Unmatched)
        | P_vector_concat ps ->
          (match v with
@@ -958,7 +993,7 @@ module Dom =
                    in
                    ((merge_match_result prev (pattern_match p0 piece)), off')))
                 ps (simple_match, total))
-          | V_top -> simple_match
+          | V_top -> match_unknown ps
           | _ -> Unmatched)
        | P_vector_subrange (id0, n, m) ->
          add_match id0 (Partial (Non_empty (((v, n), m), []))) simple_match
@@ -978,7 +1013,7 @@ module Dom =
           | V_unit -> (match ps with
                        | [] -> simple_match
                        | _ :: _ -> Unmatched)
-          | _ -> simple_match)
+          | _ -> match_unknown ps)
        | P_list ps ->
          (match v with
           | V_list vs ->
@@ -992,7 +1027,7 @@ module Dom =
                         ((merge_match_result r (pattern_match p0 v0)), rest)))
                      ps (simple_match, vs))
             else Unmatched
-          | V_top -> simple_match
+          | V_top -> maybe (match_unknown ps)
           | _ -> Unmatched)
        | P_cons (head_pat, tail_pat) ->
          (match v with
@@ -1002,7 +1037,10 @@ module Dom =
              | h :: t0 ->
                merge_match_result (pattern_match head_pat h)
                  (pattern_match tail_pat (V_list t0)))
-          | V_top -> simple_match
+          | V_top ->
+            maybe
+              (merge_match_result (pattern_match head_pat V_top)
+                (pattern_match tail_pat V_top))
           | _ -> Unmatched)
        | P_struct (_, field_pats, _) ->
          (match v with
@@ -1014,7 +1052,10 @@ module Dom =
                | Some fv -> merge_match_result acc (pattern_match fpat fv)
                | None -> Unmatched))
               field_pats simple_match
-          | V_top -> simple_match
+          | V_top ->
+            fold_left (fun acc fp ->
+              merge_match_result acc (pattern_match (snd fp) V_top))
+              field_pats simple_match
           | _ -> Unmatched)
        | _ -> simple_match)
    end
@@ -1038,14 +1079,26 @@ module Dom =
     | PL_vector (p', n) ->
       (match concrete_int n with
        | Some i -> update_place p' (set_vector_elem (read_place p' v) i x) v
-       | None -> v)
+       | None -> update_place p' (set_unknown_elem (read_place p' v) x) v)
     | PL_vector_range (p', hi, lo) ->
       (match concrete_int hi with
        | Some h ->
          (match concrete_int lo with
           | Some l -> update_place p' (set_bv_range (read_place p' v) h l x) v
-          | None -> v)
-       | None -> v)
+          | None ->
+            let base =
+              match read_place p' v with
+              | V_bitvector bv -> forget_bits bv
+              | _ -> V_top
+            in
+            update_place p' base v)
+       | None ->
+         let base =
+           match read_place p' v with
+           | V_bitvector bv -> forget_bits bv
+           | _ -> V_top
+         in
+         update_place p' base v)
     | PL_field (p', fld) ->
       update_place p' (set_field (read_place p' v) (Aux.unwrap fld) x) v
     | _ -> x
@@ -1066,7 +1119,7 @@ module Dom =
               | [] -> []
               | v0 :: vs' -> app (destructure_assignment d0 v0) (go ds' vs'))
          in go ds vs
-       | _ -> [])
+       | _ -> concat (map (fun d0 -> destructure_assignment d0 V_top) ds))
     | DL_vector_concat sds ->
       (match concrete_bv_length v with
        | Some total ->
@@ -1076,7 +1129,8 @@ module Dom =
            | p :: rest ->
              let (v0, d0) = p in
              (match v0 with
-              | Types.No_split -> []
+              | Types.No_split ->
+                app (destructure_assignment d0 V_top) (go rest cur_hi)
               | Types.Split w ->
                 let wz = Z.of_nat w in
                 let lo = Z.sub (Z.add cur_hi Big_int_Z.unit_big_int) wz in
@@ -1085,7 +1139,10 @@ module Dom =
                     (bv_slice v (Z.to_N lo) (N.of_nat w)))
                   (go rest (Z.sub cur_hi wz)))
          in go sds (Z.sub total Big_int_Z.unit_big_int)
-       | None -> [])
+       | None ->
+         concat
+           (map (fun pat0 ->
+             let (_, d0) = pat0 in destructure_assignment d0 V_top) sds))
     | DL_place p -> (p, v) :: []
 
   (** val place_root : value place -> id option **)

@@ -168,13 +168,19 @@ module Dom :
   val set_bv_range :
     value -> Big_int_Z.big_int -> Big_int_Z.big_int -> value -> value
 
+  val forget_bits : Dbv.t -> value
+
   val get_vector_elem : value -> Big_int_Z.big_int -> value
 
   val set_vector_elem : value -> Big_int_Z.big_int -> value -> value
 
+  val set_unknown_elem : value -> value -> value
+
   module Matching :
    functor (Tannot:S) ->
    sig
+    val maybe : value match_result -> value match_result
+
     val match_bitvector_lit : bit list -> Dbv.t -> value match_result
 
     val pattern_match_literal : lit -> value -> value match_result

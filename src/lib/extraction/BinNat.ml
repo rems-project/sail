@@ -102,6 +102,14 @@ module N =
       (fun n' -> (Pos.of_succ_nat n'))
       n
 
+  (** val iter : Big_int_Z.big_int -> ('a1 -> 'a1) -> 'a1 -> 'a1 **)
+
+  let iter n f x =
+    (fun fO fp n -> if Big_int_Z.sign_big_int n <= 0 then fO () else fp n)
+      (fun _ -> x)
+      (fun p -> Pos.iter f x p)
+      n
+
   (** val eq_dec : Big_int_Z.big_int -> Big_int_Z.big_int -> bool **)
 
   let eq_dec = Big_int_Z.eq_big_int
