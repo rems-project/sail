@@ -170,6 +170,12 @@ let gen_sub_bits_int =
 let eq_result neg e =
   if neg then Not e else e
 
+(** val sbv_eq : exp -> exp -> exp **)
+
+let sbv_eq v1 v2 =
+  And ((Eq ((Sbv_len v1), (Sbv_len v2))), (Eq ((Sbv_contents v1),
+    (Sbv_contents v2))))
+
 (** val gen_eq_bits_gen : bool -> generator **)
 
 let gen_eq_bits_gen neg =
@@ -189,7 +195,7 @@ let gen_eq_bits_gen neg =
                let k = N.max k1 k2 in
                bind (view ct1 k e1) (fun v1 ->
                  bind (view ct2 k e2) (fun v2 ->
-                   ret (eq_result neg (Eq (v1, v2)))))
+                   ret (eq_result neg (sbv_eq v1 v2))))
              | None -> fail "gen_eq_bits")
           | None -> fail "gen_eq_bits"))
     | _ ->
@@ -200,7 +206,7 @@ let gen_eq_bits_gen neg =
             let k = N.max k1 k2 in
             bind (view ct1 k e1) (fun v1 ->
               bind (view ct2 k e2) (fun v2 ->
-                ret (eq_result neg (Eq (v1, v2)))))
+                ret (eq_result neg (sbv_eq v1 v2))))
           | None -> fail "gen_eq_bits")
        | None -> fail "gen_eq_bits"))
 

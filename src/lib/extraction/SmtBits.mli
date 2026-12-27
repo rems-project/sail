@@ -39,6 +39,8 @@ val gen_sub_bits_int : generator
 
 val eq_result : bool -> exp -> exp
 
+val sbv_eq : exp -> exp -> exp
+
 val gen_eq_bits_gen : bool -> generator
 
 val gen_eq_bits : generator

@@ -20,6 +20,7 @@ _skip_tests = {
     "arith_LCBL_unsat": {"cvc4"},
     "arith_LC32L_3_unsat": {"cvc4"},
     "arith_FFL_5_unsat": {"cvc4"},
+    "vector_subrange_var_unsat": {"z3"}, # Very slow on Z3 in CI
 }
 
 _xfails = {

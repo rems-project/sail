@@ -608,6 +608,12 @@ Qed.
     are. *)
 Definition eq_result (neg : bool) (e : exp) : exp := if neg then Not e else e.
 
+(** We compare the fields rather than using [Eq] on the variable-width
+    bitvectors themselves, as solvers can be much slower when they have
+    to reason about equality at a datatype sort. *)
+Definition sbv_eq (v1 v2 : exp) : exp :=
+  And (Eq (Sbv_len v1) (Sbv_len v2)) (Eq (Sbv_contents v1) (Sbv_contents v2)).
+
 Definition gen_eq_bits_gen (neg : bool) : generator :=
   lift2 (λ chk ct1 ct2 rt e1 e2,
     match ct1, ct2 with
@@ -619,7 +625,7 @@ Definition gen_eq_bits_gen (neg : bool) : generator :=
             let K := N.max k1 k2 in
             let* v1 := view ct1 K e1 in
             let* v2 := view ct2 K e2 in
-            ret (eq_result neg (Eq v1 v2))
+            ret (eq_result neg (sbv_eq v1 v2))
         | _, _ => fail "gen_eq_bits"
         end
     end).
@@ -627,6 +633,16 @@ Definition gen_eq_bits_gen (neg : bool) : generator :=
 Lemma eval_eq_result env neg e b :
   eval env e = Some (Bool b) → eval env (eq_result neg e) = Some (Bool (if neg then negb b else b)).
 Proof. intros He. destruct neg; [by apply eval_not | done]. Qed.
+
+Lemma eval_sbv_eq env v1 v2 K l1 l2 (c1 c2 : bv K) :
+  eval env v1 = Some (Sbv K l1 c1) →
+  eval env v2 = Some (Sbv K l2 c2) →
+  eval env (sbv_eq v1 v2) =
+    Some (Bool (bool_decide (bv_unsigned l1 = bv_unsigned l2) && bool_decide (bv_unsigned c1 = bv_unsigned c2))).
+Proof.
+  intros He1 He2. unfold sbv_eq. simpl. rewrite He1, He2. simpl.
+  by rewrite !decide_True by done.
+Qed.
 
 Lemma bool_repr env e b :
   eval env e = Some (Bool b) → ∃ s, eval env e = Some s ∧ repr CT_bool s (V_bool b).
@@ -646,18 +662,18 @@ Proof.
   destruct (is_bits_bits_max ct2 H2) as (k2 & Hk2).
   set (K := N.max k1 k2).
   gen_path (let* v1 := view ct1 K e1 in let* v2 := view ct2 K e2 in
-            ret (eq_result neg (Eq v1 v2))) as Hgen.
+            ret (eq_result neg (sbv_eq v1 v2))) as Hgen.
   { gen_exec.
     - intros env Hs1 Hs2. split; [| constructor].
       sort_inv Hs1 as (l1 & c1 & He1).
       sort_inv Hs2 as (l2 & c2 & He2).
-      eexists. split; [apply eval_eq_result; simpl; rewrite He1, He2; simpl; by rewrite decide_True | done].
+      eexists. split; [apply eval_eq_result; exact (eval_sbv_eq _ _ _ _ _ _ _ _ He1 He2) | done].
     - intros env a1 a2 v Ha1 Ha2 Hs Hv.
       arg_inv Ha1 as (x & l1 & c1 & -> & He1 & Hl1 & Hc1 & Hx).
       arg_inv Ha2 as (y & l2 & c2 & -> & He2 & Hl2 & Hc2 & Hy).
       rewrite (Hsem _ _ _ Hs).
       apply result_ok_no_checks. apply bool_repr, eval_eq_result.
-      simpl. rewrite He1, He2. simpl. rewrite decide_True by done.
+      rewrite (eval_sbv_eq _ _ _ _ _ _ _ _ He1 He2).
       unfold PrimBits.eq_bits. rewrite Hl1, Hl2, Hc1, Hc2. simpl. do 2 f_equal.
       unfold bvn_unsigned in *.
       destruct (N.eqb_spec (bvn_n x) (bvn_n y)), (Z.eqb_spec (bv_unsigned (bvn_val x)) (bv_unsigned (bvn_val y)));
