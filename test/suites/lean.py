@@ -18,7 +18,6 @@ skip_selftests = {
     "pointer_assign",
     "concurrency_interface",
     "issue429",
-    "nexp_simp_euclidian",
     "real_prop",
     "constructor247",
     "deep_poly_nest",

@@ -271,7 +271,17 @@ let rec doc_nexp ctx env (Nexp_aux (n, l) as nexp) =
         parens (plussub nexp)
     | _ -> failwith ("NExp " ^ string_of_nexp_con nexp ^ " " ^ string_of_nexp nexp ^ " not translatable yet.")
   in
-  atomic nexp
+  (* Fold closed expressions using Sail's integer arithmetic so bv_decide sees
+     literal widths. A negative result may occur inside a comparison on Nat,
+     where introducing a negative literal would require a Neg Nat instance. *)
+  match n with
+  | Nexp_constant _ | Nexp_id _ | Nexp_var _ -> atomic nexp
+  | _ when KidSet.is_empty (tyvars_of_nexp nexp) -> (
+      match nexp_simp (Env.expand_nexp_synonyms env nexp) with
+      | Nexp_aux (Nexp_constant i, _) when Z.geq i Z.zero -> doc_big_int i
+      | _ | (exception Division_by_zero) -> atomic nexp
+    )
+  | _ -> atomic nexp
 
 and doc_nconstraint ctx env (NC_aux (nc, _)) =
   match nc with
