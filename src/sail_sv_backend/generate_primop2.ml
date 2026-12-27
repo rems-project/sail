@@ -202,7 +202,7 @@ module Make
         let defs =
           if Config.no_strings then [SVD_always_comb (mk_statement (svs_raw "out_str = SAIL_UNIT" ~outputs:[out_str]))]
           else
-            List.init width (fun n -> SVD_var (tempstr n, CT_string))
+            List.init (width + 1) (fun n -> SVD_var (tempstr n, CT_string))
             @ [
                 SVD_var (zeros, CT_string);
                 SVD_var (hexstr, CT_string);
@@ -213,8 +213,8 @@ module Make
                         (List.map mk_statement
                            [
                              svs_raw (sprintf "zeros = \"%s\"" (String.make width '0')) ~outputs:[zeros];
-                             svs_raw (sprintf "hexstr.hextoa(int'(b.sb_bits))") ~inputs:[b] ~outputs:[hexstr];
-                             svs_raw (sprintf "binstr.bintoa(int'(b.sb_bits))") ~inputs:[b] ~outputs:[binstr];
+                             svs_raw "hexstr = $sformatf(\"%0h\", b.sb_bits)" ~inputs:[b] ~outputs:[hexstr];
+                             svs_raw "binstr = $sformatf(\"%0b\", b.sb_bits)" ~inputs:[b] ~outputs:[binstr];
                              svs_raw
                                (sprintf "%s = {in_str, s}" (string_of_name ~zencode:false (tempstr 0)))
                                ~inputs:[in_str; s]
@@ -224,7 +224,7 @@ module Make
                      )
                   );
               ]
-            @ (List.init (width - 1) (fun n ->
+            @ (List.init width (fun n ->
                    if (n + 1) mod 4 == 0 then
                      svs_raw
                        (sprintf
@@ -260,8 +260,8 @@ module Make
                 SVD_always_comb
                   (mk_statement
                      (svs_raw
-                        (sprintf "out_str = %s" (string_of_name ~zencode:false (tempstr (width - 1))))
-                        ~inputs:[tempstr (width - 1)]
+                        (sprintf "out_str = %s" (string_of_name ~zencode:false (tempstr width)))
+                        ~inputs:[tempstr width]
                         ~outputs:[out_str]
                      )
                   );
@@ -282,23 +282,18 @@ module Make
     register_library_def function_name (fun () ->
         let b = primop_name "b" in
         let bstr = primop_name "bstr" in
-        let zeros = primop_name "zeros" in
-        let vars = [SVS_var (bstr, CT_string, None); SVS_var (zeros, CT_string, None)] in
+        let vars = [SVS_var (bstr, CT_string, None)] in
         let body =
           if Config.no_strings then [svs_raw "return SAIL_UNIT"]
           else if width mod 4 = 0 then
             [
-              svs_raw "bstr.hextoa(int'(b))" ~inputs:[b] ~outputs:[bstr];
-              svs_raw (pf "zeros = \"%s\"" (String.make (width / 4) '0')) ~outputs:[zeros];
-              svs_raw
-                (pf "return {\"0x\", zeros.substr(0, %d - bstr.len()), bstr.toupper()}" ((width / 4) - 1))
-                ~inputs:[zeros; bstr];
+              svs_raw "bstr = $sformatf(\"%h\", b)" ~inputs:[b] ~outputs:[bstr];
+              svs_raw "return {\"0x\", bstr.toupper()}" ~inputs:[bstr];
             ]
           else
             [
-              svs_raw "bstr.bintoa(int'(b))" ~inputs:[b] ~outputs:[bstr];
-              svs_raw (pf "zeros = \"%s\"" (String.make width '0')) ~outputs:[zeros];
-              svs_raw (pf "return {\"0b\", zeros.substr(0, %d - bstr.len()), bstr}" (width - 1)) ~inputs:[zeros; bstr];
+              svs_raw "bstr = $sformatf(\"%b\", b)" ~inputs:[b] ~outputs:[bstr];
+              svs_raw "return {\"0b\", bstr}" ~inputs:[bstr];
             ]
         in
         SVD_fundef

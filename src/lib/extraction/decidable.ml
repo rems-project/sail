@@ -17,6 +17,11 @@ let coq_Is_true_dec = function
 | true -> coq_True_dec
 | false -> coq_False_dec
 
+(** val and_dec : coq_Decision -> coq_Decision -> coq_Decision **)
+
+let and_dec p_dec q_dec =
+  if p_dec then q_dec else false
+
 (** val unit_eq_dec : (unit, unit) coq_RelDecision **)
 
 let unit_eq_dec _ _ =

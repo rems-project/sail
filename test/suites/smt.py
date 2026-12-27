@@ -20,15 +20,12 @@ _skip_tests = {
     "arith_LCBL_unsat": {"cvc4"},
     "arith_LC32L_3_unsat": {"cvc4"},
     "arith_FFL_5_unsat": {"cvc4"},
+    "vector_subrange_var_unsat": {"z3"}, # Very slow on Z3 in CI
 }
 
 _xfails = {
-    "append_lbits_overflow.unsat.sail": "Known bug",
-    "conversions.unsat.sail": "Known bug",
-    "sign_extend_var.unsat.sail": "Known bug",
-    "unsigned_lbits_top_bit.unsat.sail": "Known bug",
-    "vector_subrange_var.unsat.sail": "Known bug",
-    "arith_shiftright_lbits.unsat.sail": "Known bug",
+    # Conversions between specializations of a polymorphic union are not supported
+    "option_conversion.unsat.sail": "Known bug",
 }
 
 
