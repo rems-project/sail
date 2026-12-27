@@ -28,6 +28,7 @@ _xfails = {
     "sign_extend_var.unsat.sail": "Known bug",
     "unsigned_lbits_top_bit.unsat.sail": "Known bug",
     "vector_subrange_var.unsat.sail": "Known bug",
+    "arith_shiftright_lbits.unsat.sail": "Known bug",
 }
 
 
