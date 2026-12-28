@@ -88,8 +88,10 @@ let rec tyvars_of_typ (Typ_aux (t, l)) =
   | Typ_fn (t1, t2) -> List.fold_left KidSet.union (trec t2) (List.map trec t1)
   | Typ_tuple ts -> List.fold_left (fun s t -> KidSet.union s (trec t)) KidSet.empty ts
   | Typ_app (Id_aux (Id "register", _), [A_aux (A_typ etyp, _)]) -> trec etyp
-  | Typ_app (Id_aux (Id "implicit", _), _) | Typ_app (Id_aux (Id "atom", _), _) | Typ_app (Id_aux (Id "atom_bool", _), _)
-    ->
+  | Typ_app (Id_aux (Id "range", _), _)
+  | Typ_app (Id_aux (Id "implicit", _), _)
+  | Typ_app (Id_aux (Id "atom", _), _)
+  | Typ_app (Id_aux (Id "atom_bool", _), _) ->
       KidSet.empty
   (* TODO: calculate which arguments are used *)
   | Typ_app (_, tas) -> List.fold_left (fun s ta -> KidSet.union s (tyvars_of_typ_arg ta)) KidSet.empty tas
