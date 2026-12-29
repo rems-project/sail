@@ -4,6 +4,7 @@ on: [pull_request, workflow_dispatch]
 
 env:
   OPAMVERBOSE: 1
+  VERILATOR_VERSION: v5.054
 
 jobs:
   build:
@@ -22,7 +23,39 @@ jobs:
     - name: System dependencies
       run: |
         sudo apt-get update
-        sudo apt-get -o Acquire::Retries=3 install build-essential libgmp-dev z3 cvc4 opam cargo verilator git curl
+        sudo apt-get -o Acquire::Retries=3 install build-essential libgmp-dev z3 cvc4 opam cargo git curl
+
+    # The Ubuntu package of Verilator is too old for some SystemVerilog tests
+    - name: Restore cached Verilator
+      if: matrix.suite == 'sv'
+      id: cache-verilator-restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/verilator
+        key: ${{ matrix.os }}-verilator-${{ env.VERILATOR_VERSION }}
+
+    - name: Build Verilator
+      if: matrix.suite == 'sv' && steps.cache-verilator-restore.outputs.cache-hit != 'true'
+      run: |
+        sudo apt-get -o Acquire::Retries=3 install autoconf flex bison help2man libfl-dev zlib1g-dev
+        git clone --depth 1 --branch "$VERILATOR_VERSION" https://github.com/verilator/verilator.git "$RUNNER_TEMP/verilator"
+        cd "$RUNNER_TEMP/verilator"
+        autoconf
+        ./configure --prefix="$HOME/verilator"
+        make -j"$(nproc)"
+        make install
+
+    - name: Save cached Verilator
+      if: matrix.suite == 'sv' && steps.cache-verilator-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/verilator
+        key: ${{ steps.cache-verilator-restore.outputs.cache-primary-key }}
+
+    - name: Set Verilator path
+      if: matrix.suite == 'sv'
+      run: |
+        echo "$HOME/verilator/bin" >> "$GITHUB_PATH"
 
     - name: Restore cached elan
       id: cache-elan-restore

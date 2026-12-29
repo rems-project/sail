@@ -19,8 +19,6 @@ skip_tests = {
     "vector_example",  # loops
     "concurrency_interface",  # memory
     "ediv_from_tdiv",  # loops
-    "lib_hex_bits_signed",  # verilator bug (in CI, works with latest)
-    "hex_bits_backwards",  # verilator bug (in CI, works with latest)
     "lib_dec_bits",  # todo
     "config_vec_list",  # unknown length vectors
     "simple_while",  # loops
@@ -34,8 +32,6 @@ skip_tests = {
     "test_mono_rewrites",  # verilator bug (in CI, works with latest)
     "const_prop_mut_rec",  # loops
     "register_tuples",
-    "get_slice_int", # verilator bug?
-    "negative_shifts",  # verilator bug (in CI, works with latest)
 }
 
 
