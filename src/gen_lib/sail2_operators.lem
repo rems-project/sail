@@ -126,6 +126,13 @@ let shift_op_bv op v n =
   let v = bits_of v in
   if n = 0 then v else
   let (op, n) = if n > 0 then (op, n) else (invert_shift op, ~n) in
+  (* A shift by at least the length moves out all the bits. *)
+  let n = match op with
+    | LL_shift -> min n (length v)
+    | RR_shift -> min n (length v)
+    | RR_shift_arith -> min n (length v)
+    | _ -> n
+  end in
   match op with
   | LL_shift ->
      subrange_list true v n (length v - 1) ++ repeat [B0] n
@@ -145,9 +152,13 @@ let arith_shiftr_bv = shift_op_bv RR_shift_arith
 let rotl_bv = shift_op_bv LL_rot (*"<<<"*)
 let rotr_bv = shift_op_bv LL_rot (*">>>"*)
 
-let shiftl_mword w n = Machine_word.shiftLeft w (nat_of_int n)
-let shiftr_mword w n = Machine_word.shiftRight w (nat_of_int n)
-let arith_shiftr_mword w n = Machine_word.arithShiftRight w (nat_of_int n)
+(* A negative shift amount shifts the other way. *)
+let shiftl_mword w n =
+  if n >= 0 then Machine_word.shiftLeft w (nat_of_int n) else Machine_word.shiftRight w (nat_of_int (~n))
+let shiftr_mword w n =
+  if n >= 0 then Machine_word.shiftRight w (nat_of_int n) else Machine_word.shiftLeft w (nat_of_int (~n))
+let arith_shiftr_mword w n =
+  if n >= 0 then Machine_word.arithShiftRight w (nat_of_int n) else Machine_word.shiftLeft w (nat_of_int (~n))
 let rotl_mword w n = Machine_word.rotateLeft (nat_of_int n) w
 let rotr_mword w n = Machine_word.rotateRight (nat_of_int n) w
 
@@ -194,14 +205,21 @@ let neq_bv l r = not (eq_bv l r)
 
 let inline neq_mword l r = (l <> r)
 
-val get_slice_int_bv : forall 'a. Bitvector 'a => integer -> integer -> integer -> 'a
-let get_slice_int_bv len n lo =
-  let hi = lo + len - 1 in
-  let bs = bools_of_int (hi + 1) n in
-  of_bools (subrange_list false bs hi lo)
+(* Floor of n / 2^lo. A negative lo shifts n left. *)
+val shiftr_int : integer -> integer -> integer
+let shiftr_int n lo = if lo >= 0 then n / pow2 lo else n * pow2 (~lo)
 
+val get_slice_int_bv : forall 'a. Bitvector 'a => integer -> integer -> integer -> 'a
+let get_slice_int_bv len n lo = of_bools (bools_of_int len (shiftr_int n lo))
+
+(* Replace bits [lo, lo + len) of n with v. If lo is negative, the low -lo bits of v are lost. *)
 val set_slice_int_bv : forall 'a. Bitvector 'a => integer -> integer -> integer -> 'a -> integer
 let set_slice_int_bv len n lo v =
-  let hi = lo + len - 1 in
-  let bs = bits_of_int (hi + 1) n in
-  maybe_failwith (signed_of_bits (update_subrange_list false bs hi lo (bits_of v)))
+  let u = maybe_failwith (unsigned_of_bits (bits_of v)) in
+  if lo >= 0 then
+    let p = pow2 lo in
+    n - ((n / p) mod pow2 len) * p + u * p
+  else if ~lo >= len then n
+  else
+    let m = pow2 (len + lo) in
+    n - (n mod m) + u / pow2 (~lo)

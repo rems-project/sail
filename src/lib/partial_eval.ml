@@ -553,6 +553,7 @@ module AbsValue : SAIL_VALUE = struct
         );
         ("undefined_list", fun _ -> V_list []);
         ("get_slice_int", lift Sail_lib.get_slice_int (Int @-> Int @-> Int @-> Ret BV));
+        ("set_slice_int", lift Sail_lib.set_slice_int (Int @-> Int @-> Int @-> BV @-> Ret Int));
         ("add_bits_int", lift Sail_lib.add_bits_int (BV @-> Int @-> Ret BV));
         ("sub_bits_int", lift Sail_lib.sub_bits_int (BV @-> Int @-> Ret BV));
         ("valid_hex_bits", lift Sail_lib.valid_hex_bits (Int @-> String @-> Ret Bool));

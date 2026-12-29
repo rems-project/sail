@@ -1,0 +1,114 @@
+amount 3
+shiftl 0xC0
+shiftr 0x13
+arith_shiftr 0xF3
+shiftl 0x000000000000000008
+shiftr 0x100000000000000000
+arith_shiftr 0xF00000000000000000
+get_slice_int 8 0x46
+get_slice_int 72 0x000000000000000246
+set_slice_int 8 5420
+set_slice_int 72 28776920754986900522284
+get_slice_int 8 0xB9
+get_slice_int 72 0xFFFFFFFFFFFFFFFDB9
+set_slice_int 8 -4820
+set_slice_int 72 -9002011107970261187284
+get_slice_int 8 0x68
+get_slice_int 72 0x68ACF13579BDE02468
+set_slice_int 8 1375488932539311398659373
+set_slice_int 72 1388818467821444722066733
+amount -2
+shiftl 0x26
+shiftr 0x60
+arith_shiftr 0x60
+shiftl 0x200000000000000000
+shiftr 0x000000000000000004
+arith_shiftr 0x000000000000000004
+get_slice_int 8 0xD0
+get_slice_int 72 0x0000000000000048D0
+set_slice_int 8 4649
+set_slice_int 72 899278773593340641321
+get_slice_int 8 0x30
+get_slice_int 72 0xFFFFFFFFFFFFFFB730
+set_slice_int 8 -4631
+set_slice_int 72 -281312847124070662103
+get_slice_int 8 0x14
+get_slice_int 72 0x159E26AF37BC048D14
+set_slice_int 8 1375488932539311398658921
+set_slice_int 72 1376288516909377509130281
+amount -8
+shiftl 0x00
+shiftr 0x00
+arith_shiftr 0x00
+shiftl 0x008000000000000000
+shiftr 0x000000000000000100
+arith_shiftr 0x000000000000000100
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000123400
+set_slice_int 8 4660
+set_slice_int 72 14051230837395947520
+get_slice_int 8 0x00
+get_slice_int 72 0xFFFFFFFFFFFFEDCC00
+set_slice_int 8 -4660
+set_slice_int 72 -4395513236313604096
+get_slice_int 8 0x00
+get_slice_int 72 0x6789ABCDEF01234500
+set_slice_int 8 1375488932539311398658885
+set_slice_int 72 1375495523086990112194560
+amount -9
+shiftl 0x00
+shiftr 0x00
+arith_shiftr 0x00
+shiftl 0x004000000000000000
+shiftr 0x000000000000000200
+arith_shiftr 0x000000000000000200
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000246800
+set_slice_int 8 4660
+set_slice_int 72 7025615418697973760
+get_slice_int 8 0x00
+get_slice_int 72 0xFFFFFFFFFFFFDB9800
+set_slice_int 8 -4660
+set_slice_int 72 -2197756618156802048
+get_slice_int 8 0x00
+get_slice_int 72 0xCF13579BDE02468A00
+set_slice_int 8 1375488932539311398658885
+set_slice_int 72 1375488497471571414220800
+amount -72
+shiftl 0x00
+shiftr 0x00
+arith_shiftr 0x00
+shiftl 0x000000000000000000
+shiftr 0x000000000000000000
+arith_shiftr 0x000000000000000000
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 4660
+set_slice_int 72 4660
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 -4660
+set_slice_int 72 -4660
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 1375488932539311398658885
+set_slice_int 72 1375488932539311398658885
+amount -200
+shiftl 0x00
+shiftr 0x00
+arith_shiftr 0x00
+shiftl 0x000000000000000000
+shiftr 0x000000000000000000
+arith_shiftr 0x000000000000000000
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 4660
+set_slice_int 72 4660
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 -4660
+set_slice_int 72 -4660
+get_slice_int 8 0x00
+get_slice_int 72 0x000000000000000000
+set_slice_int 8 1375488932539311398658885
+set_slice_int 72 1375488932539311398658885

@@ -1221,6 +1221,20 @@ uint64_t fast_replicate_bits(const uint64_t shift, const uint64_t v, const int64
   return r;
 }
 
+/*
+ * The magnitude of a shift amount, saturated at UINT64_MAX. A negative
+ * amount shifts the other way.
+ */
+static uint64_t sail_shift_amount(const sail_int op, bool *negative)
+{
+  if (SAIL_LIKELY(op.big == NULL)) {
+    *negative = op.val < 0;
+    return op.val < 0 ? -(uint64_t)op.val : (uint64_t)op.val;
+  }
+  *negative = mpz_sgn(op.big) < 0;
+  return mpz_sizeinbase(op.big, 2) > 64 ? UINT64_MAX : mpz_get_ui(op.big);
+}
+
 // Takes a slice of the (two's complement) binary representation of
 // integer n, starting at bit start, and of length len. With the
 // argument in the following order:
@@ -1239,8 +1253,21 @@ uint64_t fast_replicate_bits(const uint64_t shift, const uint64_t v, const int64
 //
 void get_slice_int_slow(lbits *rop, const sail_int len_mpz, const sail_int n, const sail_int start_mpz)
 {
-  uint64_t start = sail_int_get_ui(start_mpz);
   uint64_t len = sail_int_get_ui(len_mpz);
+  bool negative;
+  uint64_t start = sail_shift_amount(start_mpz, &negative);
+
+  /* A negative start shifts n left. */
+  if (negative) {
+    if (start >= len) {
+      mpz_set_ui(sail_lib_tmp1, 0);
+    } else {
+      sail_mpz_view v;
+      mpz_mul_2exp(sail_lib_tmp1, sail_int_view(&v, n), start);
+    }
+    sail_lbits_take_mpz(rop, len, sail_lib_tmp1);
+    return;
+  }
 
   /* The inline path does not take start >= 64. */
   if (len <= 64 && n.big == NULL) {
@@ -1262,9 +1289,30 @@ void set_slice_int(sail_int *rop,
 		   const sail_int start_mpz,
 		   const lbits slice)
 {
-  uint64_t start = sail_int_get_ui(start_mpz);
+  bool negative;
+  uint64_t start = sail_shift_amount(start_mpz, &negative);
 
-  if (n.big == NULL && slice.len <= 63 && start + slice.len <= 63) {
+  /* A negative start shifts the slice right, so its low bits are lost. */
+  if (negative) {
+    if (n.big == NULL && slice.len <= 63) {
+      uint64_t mask = start >= slice.len ? 0 : sail_mask64(slice.len) >> start;
+      uint64_t bits = start >= slice.len ? 0 : slice.word >> start;
+      sail_int_set_small(rop, (int64_t)(((uint64_t)n.val & ~mask) | bits));
+      return;
+    }
+    sail_int_get_mpz(sail_lib_tmp1, n);
+    for (uint64_t i = start; i < slice.len; i++) {
+      if (sail_lbits_tstbit(slice, i)) {
+        mpz_setbit(sail_lib_tmp1, i - start);
+      } else {
+        mpz_clrbit(sail_lib_tmp1, i - start);
+      }
+    }
+    sail_int_take_mpz(rop, sail_lib_tmp1);
+    return;
+  }
+
+  if (n.big == NULL && slice.len <= 63 && start <= 63 && start + slice.len <= 63) {
     uint64_t mask = sail_mask64(slice.len) << start;
     uint64_t r = ((uint64_t)n.val & ~mask) | (slice.word << start);
     sail_int_set_small(rop, (int64_t)r);
@@ -1430,7 +1478,11 @@ static void sail_lbits_shl(lbits *rop, const lbits op, const uint64_t shift)
     sail_lbits_set_small(rop, op.len, shift >= 64 ? 0 : (op.word << shift) & sail_mask64(op.len));
     return;
   }
-  mpz_mul_2exp(sail_lib_tmp1, op.big, shift);
+  if (shift >= op.len) {
+    mpz_set_ui(sail_lib_tmp1, 0);
+  } else {
+    mpz_mul_2exp(sail_lib_tmp1, op.big, shift);
+  }
   sail_lbits_take_mpz(rop, op.len, sail_lib_tmp1);
 }
 
@@ -1479,17 +1531,35 @@ void shift_bits_right_arith(lbits *rop, const lbits op1, const lbits op2)
 
 void arith_shiftr(lbits *rop, const lbits op1, const sail_int op2)
 {
-  sail_lbits_sar(rop, op1, sail_int_get_ui(op2));
+  bool negative;
+  uint64_t shift = sail_shift_amount(op2, &negative);
+  if (negative) {
+    sail_lbits_shl(rop, op1, shift);
+  } else {
+    sail_lbits_sar(rop, op1, shift);
+  }
 }
 
 void shiftl(lbits *rop, const lbits op1, const sail_int op2)
 {
-  sail_lbits_shl(rop, op1, sail_int_get_ui(op2));
+  bool negative;
+  uint64_t shift = sail_shift_amount(op2, &negative);
+  if (negative) {
+    sail_lbits_shr(rop, op1, shift);
+  } else {
+    sail_lbits_shl(rop, op1, shift);
+  }
 }
 
 void shiftr(lbits *rop, const lbits op1, const sail_int op2)
 {
-  sail_lbits_shr(rop, op1, sail_int_get_ui(op2));
+  bool negative;
+  uint64_t shift = sail_shift_amount(op2, &negative);
+  if (negative) {
+    sail_lbits_shl(rop, op1, shift);
+  } else {
+    sail_lbits_shr(rop, op1, shift);
+  }
 }
 
 void reverse_endianness(lbits *rop, const lbits op)
