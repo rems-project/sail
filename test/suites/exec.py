@@ -209,6 +209,7 @@ _lem_xfails = {
     "inc_tests.sail": "missing built-in functions for increasing vectors in Lem library",
     "read_write_ram.sail": "uses memory primitives not provided by default in Lem",
     "fail_exception.sail": "try-blocks around pure expressions not supported in Lem (and a little silly)",
+    "variant_register_field.sail": "a register reference in a union needs regstate before it is declared in Lem",
     "loop_exception.sail": "try-blocks around pure expressions not supported in Lem (and a little silly)",
     "loop_termination.sail": "try-blocks around pure expressions not supported in Lem (and a little silly)",
     "real.sail": "print_real not available for Lem at present",
@@ -291,6 +292,7 @@ class ExecLemMwordsTests(ExecLemTests):
         "tuple_tuple_lexp.sail": "BUG: letbind_effects has name capturing problems",
         "type_fns.sail": "type information propagation required",
         "type_if_bits.sail": "horrible example, check again after fixing other type-level size information issues",
+        "variant_general.sail": "recursive functions on lists of bitvectors of any length are outside the scope of monomorphisation",
         "vector_example.sail": "currently outside scope of monomorphisation",
         "zero_length_bv.sail": "zero length bitvectors not supported by Lem",
     }
@@ -353,6 +355,7 @@ class ExecRocqTests(SailTest):
                 "simple_while.sail": "Loop without termination measure",
                 "simple_while2.sail": "Loop without termination measure",
                 "simple_while3.sail": "Loop without termination measure",
+                "variant_register_field.sail": "Cannot infer the register type of a polymorphic register reference in a union",
                 "tuple_tuple_lexp.sail": "Nested tuple L-expressions",
                 "recursive_register.sail": "Test with non-trivial recursion",
                 "repeat_loop.sail": "Loop without termination measure",

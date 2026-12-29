@@ -622,12 +622,23 @@ let rec ctyp_suprema = function
      test/exec/stack_struct.sail) but it might be wrong to not call it
      for nested variants... *)
   | CT_struct (id, ctyps) -> CT_struct (id, ctyps)
-  | CT_variant (id, ctyps) -> CT_variant (id, ctyps)
+  (* A backend can give a variant narrower arguments. Widen them, so that each variant has one most general type. *)
+  | CT_variant (id, ctyps) -> CT_variant (id, List.map ctyp_suprema ctyps)
   | CT_vector ctyp -> CT_vector (ctyp_suprema ctyp)
   | CT_fvector (_, ctyp) -> CT_vector (ctyp_suprema ctyp)
   | CT_list ctyp -> CT_list (ctyp_suprema ctyp)
   | CT_ref ctyp -> CT_ref (ctyp_suprema ctyp)
   | CT_poly kid -> CT_poly kid
+
+(* Give each variant in a type its most general type, but keep the other types. A reference cannot be converted, so the
+   type of a register must not depend on how much the code that uses it knows about its type. *)
+let rec ctyp_variant_suprema = function
+  | CT_variant _ as ctyp -> ctyp_suprema ctyp
+  | CT_tup ctyps -> CT_tup (List.map ctyp_variant_suprema ctyps)
+  | CT_vector ctyp -> CT_vector (ctyp_variant_suprema ctyp)
+  | CT_fvector (n, ctyp) -> CT_fvector (n, ctyp_variant_suprema ctyp)
+  | CT_ref ctyp -> CT_ref (ctyp_variant_suprema ctyp)
+  | ctyp -> ctyp
 
 let merge_unifiers kid ctyp1 ctyp2 =
   if ctyp_equal ctyp1 ctyp2 then Some ctyp2
@@ -682,12 +693,14 @@ let rec subst_poly substs = function
       match KBindings.find_opt kid substs with Some ctyp -> ctyp | None -> CT_poly kid
     )
   | CT_tup ctyps -> CT_tup (List.map (subst_poly substs) ctyps)
-  | CT_list ctyp -> CT_list (subst_poly substs ctyp)
+  (* A list element, a register and a struct argument always have the most
+     general type, see ctyp_suprema and ctyp_variant_suprema. *)
+  | CT_list ctyp -> CT_list (ctyp_suprema (subst_poly substs ctyp))
   | CT_vector ctyp -> CT_vector (subst_poly substs ctyp)
   | CT_fvector (n, ctyp) -> CT_fvector (n, subst_poly substs ctyp)
-  | CT_ref ctyp -> CT_ref (subst_poly substs ctyp)
+  | CT_ref ctyp -> CT_ref (ctyp_variant_suprema (subst_poly substs ctyp))
   | CT_variant (id, ctyps) -> CT_variant (id, List.map (subst_poly substs) ctyps)
-  | CT_struct (id, ctyps) -> CT_struct (id, List.map (subst_poly substs) ctyps)
+  | CT_struct (id, ctyps) -> CT_struct (id, List.map (fun ctyp -> ctyp_suprema (subst_poly substs ctyp)) ctyps)
   | ( CT_lint | CT_fint _ | CT_constant _ | CT_unit | CT_bool | CT_string | CT_real | CT_lbits | CT_fbits _ | CT_sbits _
     | CT_enum _ | CT_float _ | CT_rounding_mode | CT_memory_writes | CT_json | CT_json_key ) as ctyp ->
       ctyp

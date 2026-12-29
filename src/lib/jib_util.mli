@@ -154,6 +154,8 @@ val merge_unifiers : kid -> ctyp -> ctyp -> ctyp option
 
 val ctyp_suprema : ctyp -> ctyp
 
+val ctyp_variant_suprema : ctyp -> ctyp
+
 val ctyp_vars : ctyp -> KidSet.t
 
 val ctyp_ids : ctyp -> IdSet.t
