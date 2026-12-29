@@ -339,6 +339,7 @@ class ExecRocqTests(SailTest):
             testdir=_SUITE_DIR,
             expected_failures={
                 "inc_tests.sail": "missing built-in functions for increasing vectors in Coq library",
+                "negative_shifts.sail": "coq-sail does not shift the other way for a negative amount, and its set_slice_int is wrong",
                 "read_write_ram.sail": "uses memory primitives not provided by default in Coq",
                 "fail_exception.sail": "test harness can't produce expected output for uncaught exception",
                 "loop_exception.sail": "Loop requiring termination measure with a register read",
