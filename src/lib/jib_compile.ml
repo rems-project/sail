@@ -1209,19 +1209,7 @@ module Make (C : CONFIG) = struct
         compile_extern l ctx id args return_ctyp
     | AE_app (Extern (id, return_typ), args, typ) ->
         let str = string_of_id id in
-        if str = "sail_assert" && C.assert_to_exception then (
-          match args with
-          | [cond; msg] ->
-              let cond_setup, cond_cval, cond_cleanup = compile_aval l ctx cond in
-              let msg_setup, msg_cval, _ = compile_aval l ctx msg in
-              let exn_setup, exn_cval = assert_exception l msg_cval in
-              ( cond_setup @ [iif l cond_cval [] (msg_setup @ exn_setup @ [ithrow l exn_cval])] @ cond_cleanup,
-                (fun clexp -> icopy l clexp unit_cval),
-                []
-              )
-          | _ -> Reporting.unreachable l __POS__ "Bad arity for sail_assert"
-        )
-        else if str = "sail_config_get" then compile_config l ctx args typ
+        if str = "sail_config_get" then compile_config l ctx args typ
         else (
           let return_ctyp = Option.map (ctyp_of_typ ctx) return_typ in
           compile_extern l ctx id args return_ctyp
@@ -1537,6 +1525,35 @@ module Make (C : CONFIG) = struct
             []
           )
         )
+    | AE_short_circuit (SC_assert, cond, msg) ->
+        let cond_setup, cond_cval, cond_cleanup = compile_aval l ctx cond in
+        let msg_setup, msg_call, msg_cleanup = compile_aexp ctx msg in
+        let gs = ngensym () in
+        let on_failure =
+          if C.assert_to_exception then (
+            let exn_setup, exn_cval = assert_exception l (V_id (gs, CT_string)) in
+            msg_setup
+            @ [idecl l CT_string gs; msg_call (CL_id (gs, CT_string))]
+            @ exn_setup
+            @ [iclear CT_string gs]
+            @ msg_cleanup
+            @ [ithrow l exn_cval]
+          )
+          else (
+            let gs' = ngensym () in
+            msg_setup
+            @ [
+                idecl l CT_string gs;
+                msg_call (CL_id (gs, CT_string));
+                idecl l CT_unit gs';
+                iextern l
+                  (CL_id (gs', CT_unit))
+                  (mk_id "sail_assert", [])
+                  [V_lit (V_bool false, CT_bool); V_id (gs, CT_string)];
+              ]
+          )
+        in
+        (cond_setup @ [iif l cond_cval [] on_failure] @ cond_cleanup, (fun clexp -> icopy l clexp unit_cval), [])
     (* This is a faster assignment rule for updating fields of a
        struct. *)
     | AE_assign (AL_id (id, assign_typ), AE_aux (AE_struct_update (AV_id (rid, _), fields, typ), _))
