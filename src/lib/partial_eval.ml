@@ -682,6 +682,8 @@ module Make (Lattice : SAIL_VALUE) = struct
     | Z_try (p, _)
     | Z_try_handlers (p, _)
     | Z_exit p
+    | Z_assert (p, _)
+    | Z_assert_message (p, _)
     | Z_pair_1 (p, _, _)
     | Z_pair_2 (p, _, _)
     | Z_list (p, _, _, _)
@@ -726,10 +728,7 @@ module Make (Lattice : SAIL_VALUE) = struct
       this_doc ^^ space ^^ string Util.(clear @@ yellow @@ string_of_bool v.eff) ^^ p_doc
 
     let doc_pair c l r =
-      match c with
-      | Assert -> string "assert" ^^ parens (l ^^ comma ^^ space ^^ r)
-      | Vector_append -> separate space [l; char '@'; r]
-      | Cons -> separate space [l; string "::"; r]
+      match c with Vector_append -> separate space [l; char '@'; r] | Cons -> separate space [l; string "::"; r]
 
     let doc_list c docs =
       let l, r =
@@ -768,6 +767,8 @@ module Make (Lattice : SAIL_VALUE) = struct
                 )
               | Z_return parent -> string "return" ^^ space ^^ hole n
               | Z_exit parent -> string "exit" ^^ space ^^ hole n
+              | Z_assert (parent, msg) -> string "assert" ^^ parens (hole n ^^ comma ^^ space ^^ doc_exp msg)
+              | Z_assert_message (parent, r) -> string "assert" ^^ parens (doc_residual r ^^ comma ^^ space ^^ hole n)
               | Z_pair_1 (parent, c, exp) -> doc_pair c (hole n) (doc_exp exp)
               | Z_pair_2 (parent, c, r) -> doc_pair c (doc_residual r) (hole n)
               | Z_list (parent, c, rs, exps) ->

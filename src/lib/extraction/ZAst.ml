@@ -21,7 +21,6 @@ type single_case =
 | Typ of typ
 
 type pair_case =
-| Assert
 | Vector_append
 | Cons
 
@@ -44,6 +43,8 @@ type ('v, 'r, 's, 'a) zexp_aux =
 | Z_try of ('v, 'r, 's, 'a) zexp * (('a pat * 'a exp option) * 'a exp) list
 | Z_try_handlers of ('v, 'r, 's, 'a) zexp * ('s * 'r)
 | Z_exit of ('v, 'r, 's, 'a) zexp
+| Z_assert of ('v, 'r, 's, 'a) zexp * 'a exp
+| Z_assert_message of ('v, 'r, 's, 'a) zexp * 'r
 | Z_pair_1 of ('v, 'r, 's, 'a) zexp * pair_case * 'a exp
 | Z_pair_2 of ('v, 'r, 's, 'a) zexp * pair_case * 'r
 | Z_list of ('v, 'r, 's, 'a) zexp * list_case * 'r list * 'a exp list
@@ -179,11 +180,15 @@ module ExpBuilder =
              | _ :: _ ->
                E_aux ((E_match (head_exp, (map (mk_pexp ann) arms))), ann))))
 
+  (** val mk_assert : Tannot.t annot -> t -> t -> Tannot.t exp **)
+
+  let mk_assert ann b msg =
+    E_aux ((E_assert (b, msg)), ann)
+
   (** val mk_pair : Tannot.t annot -> pair_case -> t -> t -> Tannot.t exp **)
 
   let mk_pair ann c x y =
     match c with
-    | Assert -> E_aux ((E_assert (x, y)), ann)
     | Vector_append -> E_aux ((E_vector_append (x, y)), ann)
     | Cons -> E_aux ((E_cons (x, y)), ann)
 
@@ -277,6 +282,8 @@ module Residual =
   val mk_match :
     Tannot.t annot -> match_case -> t -> ((Tannot.t pat * t option) * t) list
     -> t
+
+  val mk_assert : Tannot.t annot -> t -> t -> t
 
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> t
 
@@ -493,12 +500,17 @@ module Residual =
       (fold_left (fun acc arm -> (||) acc (eff_arm arm)) arms (fst head).eff) },
       (B.mk_match ann c (snd head) (map build_arm arms)))
 
+  (** val mk_assert : Tannot.t annot -> t -> t -> value * B.t **)
+
+  let mk_assert ann b msg =
+    let a = B.mk_assert ann (snd b) (snd msg) in
+    ({ this = (Some (L.mk_unit ())); eff = true }, a)
+
   (** val mk_pair : Tannot.t annot -> pair_case -> t -> t -> value * B.t **)
 
   let mk_pair ann c x y =
     let b = B.mk_pair ann c (snd x) (snd y) in
     (match c with
-     | Assert -> ({ this = (Some (L.mk_unit ())); eff = true }, b)
      | Vector_append ->
        ({ this = (Some L.top); eff = ((||) (fst x).eff (fst y).eff) }, b)
      | Cons ->
@@ -933,6 +945,8 @@ module Make =
     Tannot.t annot -> match_case -> t -> ((Tannot.t pat * t option) * t) list
     -> t
 
+  val mk_assert : Tannot.t annot -> t -> t -> t
+
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> t
 
   val mk_ref : Tannot.t annot -> id -> t
@@ -1072,7 +1086,7 @@ module Make =
      | E_try (head, arms) ->
        pure (((Z_aux ((Z_try (ctx, (map unwrap_arm arms))), annot0)),
          (R.enter_try _UU03c3_)), (Coq_inl head))
-     | E_assert (exp0, msg) -> wrap (Z_pair_1 (ctx, Assert, msg)) exp0
+     | E_assert (exp0, msg) -> wrap (Z_assert (ctx, msg)) exp0
      | E_var (l0, exp0, body) ->
        let subexps = lexp_subexps l0 in
        (match subexps with
@@ -1099,6 +1113,8 @@ module Make =
   | Z_single (parent, _) -> Some (parent, [])
   | Z_return parent -> Some (parent, [])
   | Z_exit parent -> Some (parent, [])
+  | Z_assert (parent, _) -> Some (parent, [])
+  | Z_assert_message (parent, r) -> Some (parent, (r :: []))
   | Z_pair_1 (parent, _, _) -> Some (parent, [])
   | Z_pair_2 (parent, _, r) -> Some (parent, (r :: []))
   | Z_list (parent, _, rs, _) -> Some (parent, rs)
@@ -1158,6 +1174,14 @@ module Make =
         ((||) (R.eff (fst body)) (R.eff (fst focus))) }, (snd focus))))
     | Z_exit parent ->
       pure ((parent, _UU03c3_), (Coq_inr (R.mk_exit annot0 focus)))
+    | Z_assert (parent, msg) ->
+      if R.is_true (fst focus)
+      then pure ((parent, _UU03c3_), (Coq_inr
+             (R.mk_literal annot0 (L_aux (L_unit, (fst annot0))))))
+      else pure (((Z_aux ((Z_assert_message (parent, focus)), annot0)),
+             _UU03c3_), (Coq_inl msg))
+    | Z_assert_message (parent, b) ->
+      pure ((parent, _UU03c3_), (Coq_inr (R.mk_assert annot0 b focus)))
     | Z_pair_1 (parent, _UU03b3_, y) ->
       pure (((Z_aux ((Z_pair_2 (parent, _UU03b3_, focus)), annot0)),
         _UU03c3_), (Coq_inl y))

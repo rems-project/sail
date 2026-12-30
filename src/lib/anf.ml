@@ -87,7 +87,7 @@ and 'a aexp_aux =
   | AE_loop of loop * 'a aexp * 'a aexp
   | AE_short_circuit of sc_op * 'a aval * 'a aexp
 
-and sc_op = SC_and | SC_or
+and sc_op = SC_and | SC_or | SC_assert
 
 and 'a apat = AP_aux of 'a apat_aux * anf_annot
 
@@ -214,7 +214,8 @@ let aexp_typ (AE_aux (aux, _)) =
   | AE_struct_update (_, _, typ) -> typ
   | AE_for _ -> unit_typ
   | AE_loop _ -> unit_typ
-  | AE_short_circuit _ -> bool_typ
+  | AE_short_circuit (SC_assert, _, _) -> unit_typ
+  | AE_short_circuit ((SC_and | SC_or), _, _) -> bool_typ
 
 let rec aval_rename from_id to_id = function
   | AV_lit (lit, typ) -> AV_lit (lit, typ)
@@ -315,7 +316,8 @@ let rec is_pure_aexp effect_info (AE_aux (aexp, { uannot; _ })) =
       | AE_let (Immutable, _, _, aexp1, aexp2, _) -> is_pure_aexp effect_info aexp1 && is_pure_aexp effect_info aexp2
       | AE_match (_, arms, _) ->
           List.for_all (fun (_, guard, aexp, _) -> is_pure_aexp effect_info guard && is_pure_aexp effect_info aexp) arms
-      | AE_short_circuit (_, _, aexp) -> is_pure_aexp effect_info aexp
+      | AE_short_circuit (SC_assert, _, _) -> false
+      | AE_short_circuit ((SC_and | SC_or), _, aexp) -> is_pure_aexp effect_info aexp
       | AE_if (_, then_aexp, else_aexp, _) -> is_pure_aexp effect_info then_aexp && is_pure_aexp effect_info else_aexp
       | AE_val _ | AE_field _ -> true
       | _ -> false
@@ -505,6 +507,8 @@ let rec pp_aexp (AE_aux (aexp, annot)) =
   | AE_app (id, args, typ) -> pp_annot typ (pp_function_id id ^^ parens (separate_map (comma ^^ space) pp_aval args))
   | AE_short_circuit (SC_or, aval, aexp) -> pp_aval aval ^^ string " || " ^^ pp_aexp aexp
   | AE_short_circuit (SC_and, aval, aexp) -> pp_aval aval ^^ string " && " ^^ pp_aexp aexp
+  | AE_short_circuit (SC_assert, aval, aexp) ->
+      string "assert" ^^ parens (pp_aval aval ^^ comma ^^ space ^^ pp_aexp aexp)
   | AE_let (mut, id, id_typ, binding, body, typ) ->
       let keyword = match mut with Mutable -> string "var" | Immutable -> string "let" in
       group
@@ -711,11 +715,10 @@ let rec anf (E_aux (e_aux, (l, tannot)) as exp) =
     let mk_aexp (AE_aux (_, { loc = l; _ })) aexp = AE_aux (aexp, { env; loc = l; uannot }) in
     match aexp_aux with
     | AE_val v -> (v, fun x -> x)
-    | AE_short_circuit (_, _, _) ->
+    | AE_short_circuit (op, _, _) ->
         let id = gensym () in
-        ( AV_id (id, Local (Immutable, bool_typ)),
-          fun x -> mk_aexp x (AE_let (Immutable, id, bool_typ, aexp, x, typ_of exp))
-        )
+        let typ = match op with SC_assert -> unit_typ | SC_and | SC_or -> bool_typ in
+        (AV_id (id, Local (Immutable, typ)), fun x -> mk_aexp x (AE_let (Immutable, id, typ, aexp, x, typ_of exp)))
     | AE_app (_, _, typ)
     | AE_let (_, _, _, _, _, typ)
     | AE_return (_, typ)
@@ -823,9 +826,8 @@ let rec anf (E_aux (e_aux, (l, tannot)) as exp) =
   | E_assert (exp1, exp2) ->
       let aexp1 = anf exp1 in
       let aexp2 = anf exp2 in
-      let aval1, wrap1 = to_aval aexp1 in
-      let aval2, wrap2 = to_aval aexp2 in
-      wrap1 (wrap2 (mk_aexp (AE_app (Extern (mk_id "sail_assert", None), [aval1; aval2], unit_typ))))
+      let aval1, wrap = to_aval aexp1 in
+      wrap (mk_aexp (AE_short_circuit (SC_assert, aval1, aexp2)))
   | E_cons (exp1, exp2) ->
       let aexp1 = anf exp1 in
       let aexp2 = anf exp2 in

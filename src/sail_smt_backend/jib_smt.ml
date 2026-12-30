@@ -1209,7 +1209,7 @@ end) : Jib_compile.CONFIG = struct
       | AE_assign (alexp, aexp) -> (AE_assign (alexp, analyze ctx aexp), annot)
       | AE_short_circuit (op, aval, aexp) ->
           let annot =
-            if is_pure_aexp ctx.effect_info aexp then
+            if op <> SC_assert && is_pure_aexp ctx.effect_info aexp then
               { annot with uannot = add_attribute (gen_loc loc) "anf_pure" None uannot }
             else annot
           in

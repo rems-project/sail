@@ -976,14 +976,13 @@ module Make =
          bind (get_bool x) (fun b ->
            match b with
            | Evaluated b0 ->
-             bind (get_string msg) (fun s ->
-               match s with
-               | Evaluated s0 ->
-                 if b0
-                 then wrap (E_internal_value V_unit)
-                 else Assertion_failed s0
-               | Unevaluated ->
-                 bind (step0 msg) (fun msg' -> wrap (E_assert (x, msg'))))
+             if b0
+             then wrap (E_internal_value V_unit)
+             else bind (get_string msg) (fun s ->
+                    match s with
+                    | Evaluated s0 -> Assertion_failed s0
+                    | Unevaluated ->
+                      bind (step0 msg) (fun msg' -> wrap (E_assert (x, msg'))))
            | Unevaluated ->
              bind (step0 x) (fun x' -> wrap (E_assert (x', msg))))
        | E_var (l, x, body) ->

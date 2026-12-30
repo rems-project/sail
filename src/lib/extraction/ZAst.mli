@@ -21,7 +21,6 @@ type single_case =
 | Typ of typ
 
 type pair_case =
-| Assert
 | Vector_append
 | Cons
 
@@ -44,6 +43,8 @@ type ('v, 'r, 's, 'a) zexp_aux =
 | Z_try of ('v, 'r, 's, 'a) zexp * (('a pat * 'a exp option) * 'a exp) list
 | Z_try_handlers of ('v, 'r, 's, 'a) zexp * ('s * 'r)
 | Z_exit of ('v, 'r, 's, 'a) zexp
+| Z_assert of ('v, 'r, 's, 'a) zexp * 'a exp
+| Z_assert_message of ('v, 'r, 's, 'a) zexp * 'r
 | Z_pair_1 of ('v, 'r, 's, 'a) zexp * pair_case * 'a exp
 | Z_pair_2 of ('v, 'r, 's, 'a) zexp * pair_case * 'r
 | Z_list of ('v, 'r, 's, 'a) zexp * list_case * 'r list * 'a exp list
@@ -107,6 +108,8 @@ module ExpBuilder :
     Tannot.t annot -> match_case -> t -> ((Tannot.t pat * t option) * t) list
     -> Tannot.t exp
 
+  val mk_assert : Tannot.t annot -> t -> t -> Tannot.t exp
+
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> Tannot.t exp
 
   val mk_ref : Tannot.t annot -> id -> Tannot.t exp
@@ -157,6 +160,8 @@ module Residual :
   val mk_match :
     Tannot.t annot -> match_case -> t -> ((Tannot.t pat * t option) * t) list
     -> t
+
+  val mk_assert : Tannot.t annot -> t -> t -> t
 
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> t
 
@@ -265,6 +270,8 @@ module Residual :
   val mk_match :
     Tannot.t annot -> match_case -> t -> (((state * Tannot.t pat) * t
     option) * t) list -> t
+
+  val mk_assert : Tannot.t annot -> t -> t -> value * B.t
 
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> value * B.t
 
@@ -375,6 +382,8 @@ module Make :
     Tannot.t annot -> match_case -> t -> ((Tannot.t pat * t option) * t) list
     -> t
 
+  val mk_assert : Tannot.t annot -> t -> t -> t
+
   val mk_pair : Tannot.t annot -> pair_case -> t -> t -> t
 
   val mk_ref : Tannot.t annot -> id -> t
@@ -484,6 +493,8 @@ module Make :
     val mk_match :
       Tannot.t annot -> match_case -> t -> (((state * Tannot.t pat) * t
       option) * t) list -> t
+
+    val mk_assert : Tannot.t annot -> t -> t -> value * B.t
 
     val mk_pair : Tannot.t annot -> pair_case -> t -> t -> value * B.t
 

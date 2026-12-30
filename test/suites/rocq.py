@@ -35,6 +35,7 @@ _common_xfails = {
     "outcome_impl_int.sail": "Uses outcome in a way that't not yet supported",
     "outcome_int.sail": "Uses outcome in a way that't not yet supported",
     "existential_parametric.sail": "Dependent pairs example that we can't do yet",
+    "assert_sc.sail": "assert second operand should be lazy",
 }
 
 # BBV is not supported at present. If it is re-enabled, these tests are

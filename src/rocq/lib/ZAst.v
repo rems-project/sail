@@ -105,7 +105,6 @@ Inductive single_case : Set :=
 | Typ : typ → single_case.
 
 Inductive pair_case : Set :=
-| Assert : pair_case
 | Vector_append : pair_case
 | Cons : pair_case.
 
@@ -131,6 +130,8 @@ Inductive zexp_aux {V : Type} {R : Set} {S : Type} {A : Set} : Type :=
    body for when it did not. *)
 | Z_try_handlers : zexp → S * R → zexp_aux
 | Z_exit : zexp → zexp_aux
+| Z_assert : zexp → exp A → zexp_aux
+| Z_assert_message : zexp → R → zexp_aux
 | Z_pair_1 : zexp → pair_case → exp A → zexp_aux
 | Z_pair_2 : zexp → pair_case → R → zexp_aux
 | Z_list : zexp → list_case → list R → list (exp A) → zexp_aux
@@ -216,6 +217,7 @@ Module Type BUILDER (Tannot : TypeAnnot.S).
   Parameter mk_list    : annot Tannot.t → list_case → list t → t.
   Parameter mk_literal : annot Tannot.t → lit → t.
   Parameter mk_match   : annot Tannot.t → match_case → t → list (pat Tannot.t * option t * t) → t.
+  Parameter mk_assert  : annot Tannot.t → t → t → t.
   Parameter mk_pair    : annot Tannot.t → pair_case → t → t → t.
   Parameter mk_ref     : annot Tannot.t → id → t.
   Parameter mk_return  : annot Tannot.t → t → t.
@@ -240,6 +242,7 @@ Module UnitBuilder (Tannot : TypeAnnot.S) <: BUILDER Tannot.
   Definition mk_list    (_ : annot Tannot.t) (_ : list_case) (_ : list t) := tt.
   Definition mk_literal (_ : annot Tannot.t) (_ : lit) := tt.
   Definition mk_match   (_ : annot Tannot.t) (_ : match_case) (_ : t) (_ : list (pat Tannot.t * option t * t)) := tt.
+  Definition mk_assert  (_ : annot Tannot.t) (_ : t) (_ : t) := tt.
   Definition mk_pair    (_ : annot Tannot.t) (_ : pair_case) (_ : t) (_ : t) := tt.
   Definition mk_ref     (_ : annot Tannot.t) (_ : id) := tt.
   Definition mk_return  (_ : annot Tannot.t) (_ : t) := tt.
@@ -301,9 +304,11 @@ Module ExpBuilder (Tannot : TypeAnnot.S) <: BUILDER Tannot.
         end
     end.
 
+  Definition mk_assert (ann : annot Tannot.t) (b : t) (msg : t) :=
+    E_aux (E_assert b msg) ann.
+
   Definition mk_pair (ann : annot Tannot.t) (c : pair_case) (x : t) (y : t) :=
     match c with
-    | Assert => E_aux (E_assert x y) ann
     | Cons => E_aux (E_cons x y) ann
     | Vector_append => E_aux (E_vector_append x y) ann
     end.
@@ -492,10 +497,13 @@ Module Residual (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
      |},
      B.mk_match ann c (snd head) (List.map build_arm arms)).
 
+  Definition mk_assert (ann : annot Tannot.t) (b : t) (msg : t) :=
+    let a := B.mk_assert ann (snd b) (snd msg) in
+    ({| this := Some (L.mk_unit ()); eff := true |}, a).
+
   Definition mk_pair (ann : annot Tannot.t) (c : pair_case) (x : t) (y : t) :=
     let b := B.mk_pair ann c (snd x) (snd y) in
     match c with
-    | Assert => ({| this := Some (L.mk_unit ()); eff := true |}, b)
     | Vector_append =>
         (* The value isn't tracked, but it does have one *)
         ({| this := Some L.top; eff := eff (fst x) || eff (fst y) |}, b)
@@ -953,7 +961,7 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
         end
     | E_vector_append l r => wrap (Z_pair_1 ctx Vector_append r) l
     | E_cons h t => wrap (Z_pair_1 ctx Cons t) h
-    | E_assert exp msg => wrap (Z_pair_1 ctx Assert msg) exp
+    | E_assert exp msg => wrap (Z_assert ctx msg) exp
     | E_field exp fld => wrap (Z_single ctx (Field fld)) exp
     | E_return exp => wrap (Z_return ctx) exp
     | E_exit exp => wrap (Z_exit ctx) exp
@@ -1007,10 +1015,12 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
     | Z_single parent _
     | Z_return parent
     | Z_exit parent
+    | Z_assert parent _
     | Z_pair_1 parent _ _
     | Z_if_cond parent _ _
     | Z_match_head parent _ _ _
     | Z_struct_update_base parent _ _ => Some (parent, [])
+    | Z_assert_message parent r
     | Z_pair_2 parent _ r => Some (parent, [r])
     | Z_list parent _ rs _
     | Z_app parent _ rs _
@@ -1078,6 +1088,14 @@ Module Make (Tannot : TypeAnnot.S) (B : BUILDER Tannot) (L : SAIL_VALUE).
 
     | Z_exit parent =>
         pure (parent, σ, inr (R.mk_exit annot focus))
+
+    | Z_assert parent msg =>
+        if R.is_true (fst focus) then
+          pure (parent, σ, inr (R.mk_literal annot (L_aux L_unit (fst annot))))
+        else
+          pure (Z_aux (Z_assert_message parent focus) annot, σ, inl msg)
+    | Z_assert_message parent b =>
+        pure (parent, σ, inr (R.mk_assert annot b focus))
 
     | Z_pair_1 parent γ y =>
         pure (Z_aux (Z_pair_2 parent γ focus) annot, σ, inl y)

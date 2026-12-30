@@ -1761,17 +1761,17 @@ Module Make (Tannot : TypeAnnot.S).
             x' ← step x;
             wrap (E_assert x' msg)
         | Evaluated b =>
-            s ← get_string msg;
-            match s with
-            | Unevaluated =>
-                msg' ← step msg;
-                wrap (E_assert x msg')
-            | Evaluated s =>
-                if b then
-                  wrap (E_internal_value V_unit)
-                else
+            if b then
+              wrap (E_internal_value V_unit)
+            else
+              s ← get_string msg;
+              match s with
+              | Unevaluated =>
+                  msg' ← step msg;
+                  wrap (E_assert x msg')
+              | Evaluated s =>
                   Assertion_failed s
-            end
+              end
         end
     | E_field x f =>
         match get_value x with

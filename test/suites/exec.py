@@ -222,6 +222,7 @@ _lem_xfails = {
     "outcome_impl_bool.sail": "unsupported outcome",
     "remove_e_assign_try.sail": "try-blocks around pure expressions not supported in Lem (and a little silly)",
     "try_leak.sail": "try-blocks around pure expressions",
+    "assert_sc.sail": "assert second operand should be lazy",
 }
 
 
@@ -357,6 +358,7 @@ class ExecRocqTests(SailTest):
                 "tuple_tuple_lexp.sail": "Nested tuple L-expressions",
                 "recursive_register.sail": "Test with non-trivial recursion",
                 "repeat_loop.sail": "Loop without termination measure",
+                "assert_sc.sail": "short-circuiting assert second argument",
             },
         )
 

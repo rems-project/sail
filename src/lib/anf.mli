@@ -106,10 +106,10 @@ and 'a aexp_aux =
   | AE_for of name * 'a aexp * 'a aexp * 'a aexp * order * 'a aexp
   | AE_loop of loop * 'a aexp * 'a aexp
   | AE_short_circuit of sc_op * 'a aval * 'a aexp
-      (** A short circuting operator (either [and] or [or]) must have only its first argument reduced to a trivial value
-          in the ANF representation. *)
+      (** A short circuting operator (either [and], [or], or [assert]) must have only its first argument reduced to a
+          trivial value in the ANF representation. *)
 
-and sc_op = SC_and | SC_or
+and sc_op = SC_and | SC_or | SC_assert
 
 and 'a apat = AP_aux of 'a apat_aux * anf_annot
 
