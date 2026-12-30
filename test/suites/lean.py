@@ -28,6 +28,7 @@ skip_selftests = {
     "config_map_guard",
     "exists_tuple_order", # needs proper dependent pair
     "exists_union_order", # needs proper dependent pair
+    "negative_shifts", # lean-sail does not take a negative start for get_slice_int and set_slice_int, or a negative amount for arith_shiftr
 }
 
 skip_externs = {
