@@ -294,6 +294,39 @@ bool EQUAL(mach_int)(const mach_int op1, const mach_int op2)
   return op1 == op2;
 }
 
+#ifdef __SIZEOF_INT128__
+static void sail_int_take_mpz(sail_int *rop, mpz_t op);
+
+void sail_int_set_i128_slow(sail_int *rop, const mach_int128 op)
+{
+  mach_uint128 mag = op < 0 ? -(mach_uint128)op : (mach_uint128)op;
+  const uint64_t words[2] = {(uint64_t)mag, (uint64_t)(mag >> 64)};
+  mpz_import(sail_lib_tmp1, 2, -1, sizeof(uint64_t), 0, 0, words);
+  if (op < 0) mpz_neg(sail_lib_tmp1, sail_lib_tmp1);
+  sail_int_take_mpz(rop, sail_lib_tmp1);
+}
+
+mach_int128 sail_int_get_i128_slow(const sail_int op)
+{
+  /* Use the low 128 bits, as mpz_get_si does for 64 bits.
+     mpz_getlimbn gives 0 past the top limb. */
+  mach_uint128 mag = (mach_uint128)mpz_getlimbn(op.big, 1) << 64 | mpz_getlimbn(op.big, 0);
+  return (mach_int128)(mpz_sgn(op.big) < 0 ? -mag : mag);
+}
+
+mach_int128 tmod_int128_int_slow(const mach_int128 op1, const sail_int op2)
+{
+  sail_int a, r;
+  CREATE_OF(sail_int, mach_int128)(&a, op1);
+  CREATE(sail_int)(&r);
+  tmod_int(&r, a, op2);
+  mach_int128 rop = CONVERT_OF(mach_int128, sail_int)(r);
+  KILL(sail_int)(&a);
+  KILL(sail_int)(&r);
+  return rop;
+}
+#endif
+
 /*
  * A pool of initialized mpz_t values for the big field of sail_int
  * and lbits. Values switch between small and big often, so this
