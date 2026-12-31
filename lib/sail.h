@@ -52,6 +52,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <gmp.h>
 
 #include <time.h>
@@ -72,6 +73,35 @@ static inline void sail_free(void *ptr)
 
 #define sail_new(type) (type *)(sail_malloc(sizeof(type)))
 #define sail_new_array(type, len) (type *)(sail_malloc((len) * sizeof(type)))
+
+/*
+ * Data for generated vector types is shared copy-on-write. A reference
+ * count is kept in a header before the first element. An empty vector
+ * has NULL data.
+ */
+typedef union {
+  size_t refs;
+  /* Keeps the data after the header aligned for any element type. */
+  max_align_t align;
+} sail_vector_header;
+
+static inline void *sail_vector_alloc(size_t elem_size, size_t len)
+{
+  if (len == 0) return NULL;
+  sail_vector_header *h = (sail_vector_header *)sail_malloc(sizeof(sail_vector_header) + len * elem_size);
+  h->refs = 1;
+  return h + 1;
+}
+
+static inline size_t *sail_vector_refs(void *data)
+{
+  return &((sail_vector_header *)data - 1)->refs;
+}
+
+static inline void sail_vector_free(void *data)
+{
+  sail_free((sail_vector_header *)data - 1);
+}
 
 /*
  * Called by the RTS to initialise and clear any library state.
