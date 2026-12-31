@@ -81,7 +81,7 @@ open option
 def __id (x : Int) : Int :=
   x
 
-/-- Type quantifiers: k_ex1038_ : Bool, k_ex1037_ : Bool -/
+/-- Type quantifiers: k_ex1042_ : Bool, k_ex1041_ : Bool -/
 def neq_bool (x : Bool) (y : Bool) : Bool :=
   (! (x == y))
 
