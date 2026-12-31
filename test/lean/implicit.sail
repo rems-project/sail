@@ -18,3 +18,16 @@ function slice_mask2(n,i,l,b) =
     let one : bits('n) = EXTZ(n, l) in
     one + one
   }
+
+val lanes : forall 'vl, 'vl in {128, 256}. implicit('vl) -> int
+function lanes(vl) = vl + 1
+
+function use_it() -> int = lanes(256)
+
+val offset : forall 'd. (implicit('d), int) -> int
+function offset(delta, x) = x + delta
+
+function use_offset() -> int = offset(-3, 1)
+
+val under_bound : forall 'n, 'n >= 0. implicit('n) -> range(0, 'n)
+function under_bound(bound) = bound

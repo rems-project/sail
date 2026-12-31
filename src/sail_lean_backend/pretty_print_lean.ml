@@ -316,11 +316,10 @@ and doc_typ ctx env (Typ_aux (t, _) as typ) =
   | Typ_app (Id_aux (Id "bitvector", _), [A_aux (A_nexp m, _)]) | Typ_app (Id_aux (Id "bits", _), [A_aux (A_nexp m, _)])
     ->
       parens (string "BitVec " ^^ doc_nexp ctx env m)
-  | Typ_app (Id_aux (Id "atom", _), [A_aux (A_nexp x, _)]) -> if provably_nneg ctx x then string "Nat" else string "Int"
+  | Typ_app (Id_aux (Id ("atom" | "implicit"), _), [A_aux (A_nexp x, _)]) ->
+      if provably_nneg ctx x then string "Nat" else string "Int"
   | Typ_app (Id_aux (Id "register", _), t_app) ->
       parens (string "RegisterRef " ^^ separate_map comma (doc_typ_app ctx env) t_app)
-  | Typ_app (Id_aux (Id "implicit", _), [A_aux (A_nexp (Nexp_aux (Nexp_var ki, _)), _)]) ->
-      underscore (* TODO check if the type of implicit arguments can really be always inferred *)
   | Typ_app (Id_aux (Id "option", _), [A_aux (A_typ typ, _)]) -> parens (string "Option " ^^ doc_typ ctx env typ)
   | Typ_app (Id_aux (Id "list", _), args) ->
       parens (string "List" ^^ space ^^ separate_map space (doc_typ_arg ctx env `Only_relevant) args)
@@ -1216,16 +1215,18 @@ and doc_fexp with_arrow ctx (FE_aux (FE_fexp (field, e), _)) =
   doc_id_ctor ctx field ^^ string " := " ^^ arrow
   ^^ nest 2 (group (ifflat empty hardline ^^ doc_exp with_arrow ctx e ^^ final))
 
-let doc_binder ctx env i t =
-  let parenthesizer =
-    match t with
-    | Typ_aux (Typ_app (Id_aux (Id "implicit", _), [A_aux (A_nexp (Nexp_aux (Nexp_var ki, _)), _)]), _) ->
-        implicit_parens
-    | _ -> parens
-  in
+let doc_binder ctx env signature_vars i t =
   (* Overwrite the id if it's captured *)
   let ctx = match captured_typ_var (i, t) with Some (i, ki) -> add_single_kid_id_rename ctx i ki | _ -> ctx in
-  (ctx, separate space [doc_id_ctor ctx i; colon; doc_typ ctx env t] |> parenthesizer)
+  let parenthesizer, typ =
+    match t with
+    | Typ_aux (Typ_app (Id_aux (Id "implicit", _), [A_aux (A_nexp (Nexp_aux (Nexp_var ki, _)), _)]), _) ->
+        (* Lean resolves binder types before checking the body. Leave inference to Lean only when
+           the variable occurs in the translated signature, e.g. as a bitvector width. *)
+        (implicit_parens, if KidSet.mem ki (Lazy.force signature_vars) then underscore else doc_typ ctx env t)
+    | _ -> (parens, doc_typ ctx env t)
+  in
+  (ctx, separate space [doc_id_ctor ctx i; colon; typ] |> parenthesizer)
 
 (** Find all patterns in the arguments of the sail function that Lean cannot handle in a [def], and add them as let
     bindings in the prelude of the translation of the function. This assumes that the pattern is irrefutable. *)
@@ -1280,10 +1281,15 @@ let doc_funcl_init global (FCL_aux (FCL_funcl (id, pexp), annot)) =
     )
   in
   let ctx = context_init env global in
+  (* Canonicalize ranges to constrained atoms so their erased bounds do not count as uses. *)
+  let signature_vars =
+    let add_vars vars t = KidSet.union vars (Deptype_targets.tyvars_of_typ (canonicalize env t)) in
+    lazy (List.fold_left add_vars KidSet.empty (ret_typ :: arg_typs))
+  in
   let ctx, binders, fixup_binders =
     List.fold_left
       (fun (ctx, bs, fixup_binders) (pat, i, t) ->
-        let ctx, d = doc_binder ctx env i t in
+        let ctx, d = doc_binder ctx env signature_vars i t in
         let fixup_binders = add_function_pattern ctx fixup_binders pat i t in
         let ctx = add_path_renamings ~path:(string_of_id i) ctx pat t in
         (ctx, bs @ [d], fixup_binders)

@@ -76,7 +76,7 @@ open option
 def __id (x : Int) : Int :=
   x
 
-/-- Type quantifiers: k_ex917_ : Bool, k_ex916_ : Bool -/
+/-- Type quantifiers: k_ex973_ : Bool, k_ex972_ : Bool -/
 def neq_bool (x : Bool) (y : Bool) : Bool :=
   (! (x == y))
 
@@ -172,13 +172,31 @@ def EXTZ {m : _} (v : (BitVec k_n)) : (BitVec m) :=
 def foo (x : (BitVec 8)) : (BitVec 16) :=
   (EXTZ (m := 16) x)
 
-/-- Type quantifiers: k_ex961_ : Bool, n : Nat, n ≥ 0 -/
+/-- Type quantifiers: k_ex1017_ : Bool, n : Nat, n ≥ 0 -/
 def slice_mask2 {n : _} (i : (BitVec n)) (l : (BitVec n)) (b : Bool) : (BitVec n) :=
   if (b : Bool)
   then i
   else
     (let one : (BitVec n) := (EXTZ (m := n) l)
     (one + one))
+
+/-- Type quantifiers: vl : Nat, List.elem vl [128, 256] -/
+def lanes {vl : Nat} : Int :=
+  (vl +i 1)
+
+def use_it (_ : Unit) : Int :=
+  (lanes (vl := 256))
+
+/-- Type quantifiers: x : Int, delta : Int -/
+def offset {delta : Int} (x : Int) : Int :=
+  (x +i delta)
+
+def use_offset (_ : Unit) : Int :=
+  (offset (delta := (Neg.neg 3)) 1)
+
+/-- Type quantifiers: bound : Nat, bound ≥ 0 -/
+def under_bound {bound : Nat} : Nat :=
+  bound
 
 def initialize_registers (_ : Unit) : Unit :=
   ()
