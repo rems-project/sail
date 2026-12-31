@@ -1,0 +1,3 @@
+loops(A) = 1
+loops(B) = 6
+loops(C) = 0
