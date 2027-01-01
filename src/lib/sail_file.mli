@@ -89,7 +89,8 @@ end
 
 (** Open a file and return a [handle] to it's contents. Note that the file is not actually held open -- we read the
     contents, then close the handle storing the file information and contents in memory. As such there is no close_file.
-    Repeatedly calling this file on the same string will return the same handle. *)
+    Calls that resolve to the same active file share a handle until the file is invalidated or the editor releases it.
+*)
 val open_file : path -> handle
 
 val add_virtual_file : contents:string -> string -> path * handle
@@ -158,13 +159,19 @@ val bol_of_lnum : int -> handle -> int option
     the changes to disk. *)
 val write_file : contents:string -> handle -> unit
 
+(** Forget cached compiler-owned entries for a disk path. The next [open_file] reads a fresh snapshot; old handles
+    retain their contents so existing source locations remain valid. Editor-owned and virtual files are unchanged.
+    Callers must invalidate any parsed or checked state that depends on the file. *)
+val invalidate_file : path -> unit
+
 (** {1 Language-server-protocol (LSP) file lifecycle} *)
 
 (** The LSP takes control of a file by sending us a DidOpenTextDocument message, with the contents of the file as seen
     by the editor. *)
 val editor_take_file : contents:string -> string -> handle
 
-(** The LSP can stop editing a file using the DidCloseTextDocument message, in which case we need to manage the file. *)
+(** Release an editor buffer on DidCloseTextDocument. Its handle retains the editor contents for existing locations. The
+    next [open_file] reads the file from disk. *)
 val editor_drop_file : handle -> unit
 
 (** The LSP protocol uses line + character offsets as positions. Both are zero-based, and [character] is counted in
