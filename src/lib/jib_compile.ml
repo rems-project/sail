@@ -1641,7 +1641,7 @@ module Make (C : CONFIG) = struct
         in
         (return_setup @ creturn, (fun clexp -> icomment "unreachable after return"), [])
     | AE_throw (aval, typ) ->
-        (* Cleanup info will be handled by fix_exceptions *)
+        (* Cleanup info will be handled by fix_exception *)
         let throw_setup, cval, _ = compile_aval l ctx aval in
         (throw_setup @ [ithrow l cval], (fun clexp -> icomment "unreachable after throw"), [])
     | AE_exit (aval, typ) ->
@@ -1870,9 +1870,18 @@ module Make (C : CONFIG) = struct
     let is_exception_stop (I_aux (instr, _)) =
       match instr with I_throw _ | I_if _ | I_block _ | I_funcall _ -> true | _ -> false
     in
-    (* In this function 'after' is instructions after the one we've
-       matched on, 'before is instructions before the instruction we've
-       matched with, but after the previous match, and 'historic' are
+    (* If we have [y = g(x)] and [g] throws, then it cannot change [y], so we
+       write to temporary first. *)
+    let needs_temporary before = function
+      | CL_id ((Gen _ | Return _), _) | CL_void _ -> false
+      | CL_id (id, _) -> (
+          match Util.last_opt before with Some (I_aux (I_decl (_, id'), _)) -> Name.compare id id' <> 0 | _ -> true
+        )
+      | _ -> true
+    in
+    (* In this function [after] is instructions after the one we've
+       matched on, [before] is instructions before the instruction we've
+       matched with, but after the previous match, and [historic] are
        all the befores from previous matches. *)
     let rec rewrite_exception historic instrs =
       match instr_split_at is_exception_stop instrs with
@@ -1899,23 +1908,36 @@ module Make (C : CONFIG) = struct
           @ generate_cleanup (historic @ before)
           @ [igoto end_block_label]
           @ rewrite_exception (historic @ before) after
-      | before, (I_aux (I_funcall (x, _, f, args), (_, l)) as funcall) :: after ->
+      | before, (I_aux (I_funcall (x, extern, f, args), (aux, l)) as funcall) :: after ->
           let effects =
             match Bindings.find_opt (fst f) ctx.effect_info.functions with
             | Some effects -> effects
             (* Constructors and back-end built-in value operations might not be present *)
             | None -> Effects.EffectSet.empty
           in
-          if Effects.throws effects then
-            before
+          if Effects.throws effects then (
+            let tmp_setup, funcall, tmp_cleanup =
+              match x with
+              | CR_one clexp when needs_temporary before clexp ->
+                  let ctyp = clexp_ctyp clexp in
+                  let gs = ngensym () in
+                  ( [idecl l ctyp gs],
+                    I_aux (I_funcall (CR_one (CL_id (gs, ctyp)), extern, f, args), (aux, l)),
+                    [icopy l clexp (V_id (gs, ctyp)); iclear ctyp gs]
+                  )
+              | _ -> ([], funcall, [])
+            in
+            before @ tmp_setup
             @ [
                 funcall;
                 iif l
                   (V_id (have_exception, CT_bool))
-                  (generate_cleanup (historic @ before) @ [igoto end_block_label])
+                  (generate_cleanup (historic @ before @ tmp_setup) @ [igoto end_block_label])
                   [];
               ]
+            @ tmp_cleanup
             @ rewrite_exception (historic @ before) after
+          )
           else before @ (funcall :: rewrite_exception (historic @ before) after)
       | _, _ -> assert false (* unreachable *)
     in
