@@ -71,10 +71,12 @@ let opt_no_bitfield_expansion = ref false
 (* Only allow mutable variables to be declared with var *)
 let opt_strict_var = ref false
 
-let orig_kid (Kid_aux (Var v, l) as kid) =
+let rec orig_kid (Kid_aux (Var v, l) as kid) =
   try
-    let i = String.rindex v '#' in
-    if i >= 3 && String.sub v 0 3 = "'fv" then Kid_aux (Var ("'" ^ String.sub v (i + 1) (String.length v - i - 1)), l)
+    (* The original name can itself contain a '#' (e.g., 'ex12#), so only remove the prefix up to the first one *)
+    let i = String.index v '#' in
+    if i >= 3 && String.sub v 0 3 = "'fv" then
+      orig_kid (Kid_aux (Var ("'" ^ String.sub v (i + 1) (String.length v - i - 1)), l))
     else kid
   with Not_found -> kid
 

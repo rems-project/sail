@@ -3352,6 +3352,18 @@ let doc_funcl_init global proof_mode mutrec rec_opt ?rec_set (FCL_aux (FCL_funcl
       (fun kid inst -> match inst with A_aux (A_nexp (Nexp_aux (Nexp_constant value, _)), _) -> Some value | _ -> None)
       simple_type_equations
   in
+  (* Equations are substituted into the argument types, and printed unless their type variable was
+     merged with an argument, so keep the type variables that they use *)
+  let arg_kids = Deptype_targets.tyvars_of_typ (tuple_typ arg_typs) in
+  let kept_kids =
+    KBindings.fold
+      (fun kid arg kept ->
+        if KidSet.mem kid arg_kids || not (KidSet.mem kid eliminated_kids) then
+          KidSet.union (tyvars_of_typ_arg arg) kept
+        else kept
+      )
+      simple_type_equations (Deptype_targets.tyvars_of_typ typ)
+  in
   let ctxt0 =
     {
       global;
@@ -3361,7 +3373,7 @@ let doc_funcl_init global proof_mode mutrec rec_opt ?rec_set (FCL_aux (FCL_funcl
       kid_id_renames = kid_to_arg_rename;
       kid_id_renames_rev = kir_rev;
       fixed_toplevel_kids = simple_type_equations;
-      dropped_kids = KidSet.diff bound_kids (Deptype_targets.tyvars_of_typ typ);
+      dropped_kids = KidSet.diff bound_kids kept_kids;
       bound_nvars = bound_kids;
       build_at_return = None;
       (* filled in below *)
