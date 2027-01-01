@@ -165,13 +165,13 @@ def concat_str_bits (str : String) (x : (BitVec k_n)) : String :=
 def concat_str_dec (str : String) (x : Int) : String :=
   (HAppend.hAppend str (Int.repr x))
 
-def unif_bitvec_append (x : (BitVec 13)) (y : (BitVec 3)) : (BitVec (4 * 4)) :=
+def unif_bitvec_append (x : (BitVec 13)) (y : (BitVec 3)) : (BitVec 16) :=
   (x +++ y)
 
-def unif_bitvec_replicate (x : (BitVec 4)) : (BitVec (2 * 8)) :=
+def unif_bitvec_replicate (x : (BitVec 4)) : (BitVec 16) :=
   (BitVec.replicateBits x 4)
 
-def unif_subrange_bits (x : (BitVec 16)) : (BitVec (17 - 10 + 1)) :=
+def unif_subrange_bits (x : (BitVec 16)) : (BitVec 8) :=
   (Sail.BitVec.extractLsb x 10 3)
 
 /-- Type quantifiers: i : Nat, i ≥ 0 -/

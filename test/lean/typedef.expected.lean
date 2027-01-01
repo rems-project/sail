@@ -35,6 +35,14 @@ abbrev xlen_bytes  : Int := 8
 
 abbrev xlenbits := (BitVec 64)
 
+abbrev physaddrbits_len  : Int := 64
+
+abbrev physaddrbits := (BitVec 64)
+
+abbrev tagbits := (BitVec 16)
+
+abbrev addr_width (k_n : Int) : Int := (if ( k_n = 32  : Bool) then 34 else 64)
+
 abbrev booltype  : Bool := xlen = 64
 
 abbrev my_bits k_n := (BitVec k_n)
@@ -86,7 +94,7 @@ open option
 def __id (x : Int) : Int :=
   x
 
-/-- Type quantifiers: k_ex835_ : Bool, k_ex834_ : Bool -/
+/-- Type quantifiers: k_ex849_ : Bool, k_ex848_ : Bool -/
 def neq_bool (x : Bool) (y : Bool) : Bool :=
   (! (x == y))
 
@@ -187,6 +195,9 @@ def EXTS {m : _} (v : (BitVec k_n)) : (BitVec m) :=
 
 def uses_xlen_term (_ : Unit) : Int :=
   xlen
+
+def addr_plus_one (a : (BitVec 64)) : (BitVec 64) :=
+  (a + 0x0000000000000001#64)
 
 def initialize_registers (_ : Unit) : Unit :=
   ()
