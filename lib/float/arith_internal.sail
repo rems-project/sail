@@ -13,6 +13,7 @@ $define _FLOAT_ARITH_INTERNAL
 $include <float/common.sail>
 $include <float/zero.sail>
 $include <float/nan.sail>
+$include <float/inf.sail>
 $include <float/rounding.sail>
 
 val      float_is_lt_internal : forall 'n, is_fp_bits('n) . (bits('n), bits('n)) -> bool
@@ -230,13 +231,9 @@ function float_add_less_than_exp (op_0, op_1) = {
   assert (unsigned (fp_0.exp) < unsigned (fp_1.exp),
     "The exp of floating point op_0 must be less than op_1.");
 
-  let is_exp_all_ones = is_all_ones (fp_1.exp);
-  let mantissa_shift = sail_shiftleft (fp_1.mantissa, length (fp_1.exp) - 2);
-  let is_nan = not_bool (is_all_zeros (mantissa_shift));
-
-  if is_exp_all_ones & is_nan then
+  if float_is_nan (op_1) then
     float_propagate_nan (op_0, op_1)
-  else if is_exp_all_ones then {
+  else if float_is_inf (op_1) then {
     (float_get_sign_with_all_ones_exp (fp_0.sign, op_0), fp_eflag_none)
   } else {
     assert (false, "Not implemented yet.");

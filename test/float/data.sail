@@ -13,8 +13,10 @@ $define _FLOAT_DATA
 /* Half floating point */
 let fp16_pos_snan_0      = 0x7c01
 let fp16_pos_snan_1      = 0x7d10
+let fp16_pos_snan_2      = 0x7d00
 let fp16_neg_snan_0      = 0xfc01
 let fp16_neg_snan_1      = 0xfd10
+let fp16_neg_snan_2      = 0xfd00
 
 let fp16_pos_qnan_0       = 0x7e00
 let fp16_pos_qnan_1       = 0x7e01
@@ -145,7 +147,7 @@ let fp16_neg_diff_exp_add_0_sum  = 0xffc0
 
 let fp16_pos_diff_exp_add_1_op_0 = 0x7b23
 let fp16_pos_diff_exp_add_1_op_1 = 0x7f80
-let fp16_pos_diff_exp_add_1_sum  = 0x7c00
+let fp16_pos_diff_exp_add_1_sum  = 0x7f80
 
 let fp16_neg_diff_exp_add_1_op_0 = 0xfb23
 let fp16_neg_diff_exp_add_1_op_1 = 0xfc00
@@ -154,8 +156,10 @@ let fp16_neg_diff_exp_add_1_sum  = 0xfc00
 /* Single floating point */
 let fp32_pos_snan_0      = 0x7f800001
 let fp32_pos_snan_1      = 0x7f8f0000
+let fp32_pos_snan_2      = 0x7fa00000
 let fp32_neg_snan_0      = 0xff800001
 let fp32_neg_snan_1      = 0xff8f0000
+let fp32_neg_snan_2      = 0xffa00000
 
 let fp32_pos_qnan_0       = 0x7fc00000
 let fp32_pos_qnan_1       = 0x7fc00001
@@ -286,7 +290,7 @@ let fp32_neg_diff_exp_add_0_sum  = 0xffff0000
 
 let fp32_pos_diff_exp_add_1_op_0 = 0x7b21dac4
 let fp32_pos_diff_exp_add_1_op_1 = 0x7ffe0000
-let fp32_pos_diff_exp_add_1_sum  = 0x7f800000
+let fp32_pos_diff_exp_add_1_sum  = 0x7ffe0000
 
 let fp32_neg_diff_exp_add_1_op_0 = 0xf0137dea
 let fp32_neg_diff_exp_add_1_op_1 = 0xff800000
@@ -295,8 +299,10 @@ let fp32_neg_diff_exp_add_1_sum  = 0xff800000
 /* Double floating point */
 let fp64_pos_snan_0      = 0x7ff0000000000001
 let fp64_pos_snan_1      = 0x7ff7000000000000
+let fp64_pos_snan_2      = 0x7ff4000000000000
 let fp64_neg_snan_0      = 0xfff0000000000001
 let fp64_neg_snan_1      = 0xfff7000000000000
+let fp64_neg_snan_2      = 0xfff4000000000000
 
 let fp64_pos_qnan_0       = 0x7ff8000000000000
 let fp64_pos_qnan_1       = 0x7fff000000000000
@@ -427,7 +433,7 @@ let fp64_neg_diff_exp_add_0_sum  = 0xfffffc0103821191
 
 let fp64_pos_diff_exp_add_1_op_0 = 0x7b21da992de2a2c4
 let fp64_pos_diff_exp_add_1_op_1 = 0x7ffef00000000000
-let fp64_pos_diff_exp_add_1_sum  = 0x7ff0000000000000
+let fp64_pos_diff_exp_add_1_sum  = 0x7ffef00000000000
 
 let fp64_neg_diff_exp_add_1_op_0 = 0xf0137dea282de121
 let fp64_neg_diff_exp_add_1_op_1 = 0xfff0000000000000
@@ -436,8 +442,10 @@ let fp64_neg_diff_exp_add_1_sum  = 0xfff0000000000000
 /* Quad floating point */
 let fp128_pos_snan_0     = 0x7fff0000000000000000000000000001
 let fp128_pos_snan_1     = 0x7fff000000000000ff00000000000000
+let fp128_pos_snan_2     = 0x7fff4000000000000000000000000000
 let fp128_neg_snan_0     = 0xffff0000000000000000000000000001
 let fp128_neg_snan_1     = 0xffff000000000000ff00000000000000
+let fp128_neg_snan_2     = 0xffff4000000000000000000000000000
 
 let fp128_pos_qnan_0       = 0x7fff8000000000000000000000000001
 let fp128_pos_qnan_1       = 0x7fff8d00000000000000000000000000
@@ -568,10 +576,10 @@ let fp128_neg_diff_exp_add_0_sum  = 0xffffffff0382119192922111dde21223
 
 let fp128_pos_diff_exp_add_1_op_0 = 0x7b21da992dd999292847221923e2a2c4
 let fp128_pos_diff_exp_add_1_op_1 = 0x7fffffe0000000000000000000000000
-let fp128_pos_diff_exp_add_1_sum  = 0x7fff0000000000000000000000000000
+let fp128_pos_diff_exp_add_1_sum  = 0x7fffffe0000000000000000000000000
 
 let fp128_neg_diff_exp_add_1_op_0 = 0xf0137dea282de12727deac6e6e631231
 let fp128_neg_diff_exp_add_1_op_1 = 0xffffff80000000000000000000000000
-let fp128_neg_diff_exp_add_1_sum  = 0xffff0000000000000000000000000000
+let fp128_neg_diff_exp_add_1_sum  = 0xffffff80000000000000000000000000
 
 $endif
