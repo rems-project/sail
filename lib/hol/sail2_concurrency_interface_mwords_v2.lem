@@ -16,7 +16,7 @@ let sail_mem_read req = MonadWrap (
     (Sail2_state_monad.read_memt_bytesS Sail2_instr_kinds.Read_plain (addr_to_nat req.Mem_request_address) (nat_of_int req.Mem_request_size))
     (fun (bytes, tag) ->
       Sail2_state_monad.bindS
-        (Sail2_state_monad.maybe_failS "of_bits" (just_list (List.map of_bits bytes)))
+        (Sail2_state_monad.maybe_failS "of_bits" (just_list (List.map of_bits (List.reverse bytes))))
         (fun mem_val -> Sail2_state_monad.returnS (Ok (mem_val, match bool_of_bitU tag with Just t -> [t] | _ -> [] end)))))
 
 val sail_mem_write : forall 'abort 'barrier 'cache_op 'exn 'pa 'tlb_op 'trans_start 'trans_end 'mem_acc 'addr_size 'addr_space 'regval 'e. Size 'addr_size =>
@@ -27,7 +27,7 @@ val sail_mem_write : forall 'abort 'barrier 'cache_op 'exn 'pa 'tlb_op 'trans_st
 let sail_mem_write req data tags = MonadWrap (
   let tag = match tags with t::_ -> bitU_of_bool t | [] -> B0 end in
   Sail2_state_monad.bindS
-    (Sail2_state_monad.write_memt_bytesS Sail2_instr_kinds.Write_plain (addr_to_nat req.Mem_request_address) (nat_of_int req.Mem_request_size) (List.map bits_of data) tag)
+    (Sail2_state_monad.write_memt_bytesS Sail2_instr_kinds.Write_plain (addr_to_nat req.Mem_request_address) (nat_of_int req.Mem_request_size) (List.map bits_of (List.reverse data)) tag)
     (fun r -> Sail2_state_monad.returnS (Ok ())))
 
 
